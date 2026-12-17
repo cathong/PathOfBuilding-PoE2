@@ -9,6 +9,11 @@ inspect.lua
 *.lnk
 
 # Application files
+# Personal build libraries and saved plans belong outside the source repository.
+/[Pp][Oo][Bb]/
+/User/
+AtlasPlans.xml
+GenesisPlans.json
 Builds/
 *.cfg
 Settings.xml

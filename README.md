@@ -1,4 +1,7 @@
 # Path of Building 2 Community
+
+[Mac 中文版](macos-localization/README.md) · [Windows x64 中文版](windows-localization/README.md)
+
 ## Welcome to Path of Building 2, an offline build planner for Path of Exile 2!
 
 <p float="middle">
