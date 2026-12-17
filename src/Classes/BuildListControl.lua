@@ -3,6 +3,7 @@
 -- Class: Build List
 -- Build list control.
 --
+local locale = require("Modules.Localization")
 local ipairs = ipairs
 local s_format = string.format
 local buildListHelpers = LoadModule("Modules/BuildListHelpers")
@@ -15,6 +16,7 @@ local BuildListClass = newClass("BuildListControl", "ListControl")
 ---@param listMode any
 function BuildListClass:BuildListControl(anchor, rect, listMode)
 	self:ListControl(anchor, rect, 20, "VERTICAL", false, listMode.list)
+	self.rawNameColumn = 1
 	self.listMode = listMode
 	self.colList = { 
 		{ width = function() return self:GetProperty("width") - 172 end }, 
@@ -212,10 +214,10 @@ function BuildListClass:GetRowValue(column, index, build)
 		end
 	elseif column == 2 then
 		if build.buildName then
-			return s_format("%sLevel %d %s", 
-				build.className and colorCodes[build.className:upper()] or "^7", 
-				build.level or 1, 
-				(build.ascendClassName ~= "None" and build.ascendClassName) or build.className or "?"
+			return s_format("%s%s %d %s",
+				build.className and colorCodes[build.className:upper()] or "^7",
+				locale.Text("Level"), build.level or 1,
+				locale.Display((build.ascendClassName ~= "None" and build.ascendClassName) or build.className or "?")
 			)
 		else
 			return ""

@@ -24,6 +24,7 @@
 -- :OverrideSelectIndex(index) [Called when an index is selected, return true to prevent default action]
 -- :SetHighlightColor(index, value) [Called when querying if a row is highlighted by parent element class]
 --
+local locale = require("Modules.Localization")
 local ipairs = ipairs
 local t_insert = table.insert
 local t_remove = table.remove
@@ -33,6 +34,7 @@ local m_floor = math.floor
 
 ---@class ListControl<T>: Control, ControlHost
 ---@field list T[]
+---@field rawNameColumn? integer Keep file and folder names literal.
 local ListClass = newClass("ListControl", "Control", "ControlHost")
 
 ---@param anchor Anchor?
@@ -225,13 +227,16 @@ function ListClass:Draw(viewPort, noTooltip)
 			local lineY = rowHeight * (index - 1) - scrollOffsetV + (self.colLabels and 18 or 0)
 			local value = list[index]
 			local text = self:GetRowValue(colIndex, index, value)
+			if self.rawNameColumn ~= colIndex then
+				text = locale.Display(text)
+			end
 			local icon = self.GetRowIcon and self:GetRowIcon(colIndex, index, value)
 			local textX = (icon or self.reserveIconSpace) and 18 or 0
-			local textWidth = DrawStringWidth(textHeight, colFont, text)
+			local textWidth = locale.WidthRaw(textHeight, colFont, text)
 			if textWidth > colWidth - textX - 2 then
 				local clipIndex = DrawStringCursorIndex(textHeight, colFont, text, colWidth - textX - clipWidth - 2, 0)
 				text = text:sub(1, clipIndex - 1) .. "..."
-				textWidth = DrawStringWidth(textHeight, colFont, text)
+				textWidth = locale.WidthRaw(textHeight, colFont, text)
 			end
 			if not scrollBarV.dragging and (not self.selDragActive or (self.CanDragToValue and self:CanDragToValue(index, value, self.otherDragSource))) then
 				if relX >= colOffset and relX <  (self.scroll and width - 20 or width) and relY >= 0 and relY >= lineY and relY < height - 2 - (self.scroll and self.scrollH and 18 or 0) and relY < lineY + rowHeight then
@@ -284,7 +289,7 @@ function ListClass:Draw(viewPort, noTooltip)
 			if icon then
 				DrawImage(icon, colOffset, lineY, 16, 16)
 			end
-			DrawString(colOffset + textX, lineY + textOffsetY, "LEFT", textHeight, colFont, text)
+			locale.DrawRaw(colOffset + textX, lineY + textOffsetY, "LEFT", textHeight, colFont, text)
 		end
 		if self.colLabels then
 			local mOver = relX >= colOffset and relX <= colOffset + colWidth and relY >= 0 and relY <= 18

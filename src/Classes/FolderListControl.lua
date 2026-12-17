@@ -11,6 +11,7 @@ local FolderListClass = newClass("FolderListControl", "ListControl")
 
 function FolderListClass:FolderListControl(anchor, rect, subPath, onChange)
 	self:ListControl(anchor, rect, 16, "VERTICAL", false, { })
+	self.rawNameColumn = 1
 	self.subPath = subPath or ""
 	self.onChangeCallback = onChange
 

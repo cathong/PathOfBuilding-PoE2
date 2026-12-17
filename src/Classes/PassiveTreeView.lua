@@ -4,6 +4,7 @@
 -- Passive skill tree viewer.
 -- Draws the passive skill tree, and also maintains the current view settings (zoom level, position, etc)
 --
+local locale = require("Modules.Localization")
 local pairs = pairs
 local ipairs = ipairs
 local t_insert = table.insert
@@ -893,6 +894,7 @@ function PassiveTreeViewClass:Draw(build, viewPort, inputEvents)
 			return searchWords
 		end
 		self.searchParams = prepSearch(self.searchStr)
+		self.searchChinese = self.searchStr:find("[\128-\255]")
 
 		for nodeId, node in pairs(spec.nodes) do
 			self.searchStrResults[nodeId] = #self.searchParams > 0 and self:DoesNodeMatchSearchParams(build, node)
@@ -1211,7 +1213,7 @@ function PassiveTreeViewClass:Draw(build, viewPort, inputEvents)
 			-- Draw tooltip
 			SetDrawLayer(nil, 100)
 			local size = m_floor(node.size * scale)
-			if self.tooltip:CheckForUpdate(node, self.showStatDifferences, self.tracePath, launch.devModeAlt, build.outputRevision, build.spec.allocMode) then
+			if self.tooltip:CheckForUpdate(node, self.showStatDifferences, self.tracePath, launch.devModeAlt, build.outputRevision, build.spec.allocMode, locale.language) then
 				self:AddNodeTooltip(self.tooltip, node, build, incSmallPassiveSkillEffect)
 			end
 			self.tooltip.center = true
@@ -1549,9 +1551,10 @@ function PassiveTreeViewClass:DoesNodeMatchSearchParams(build, node)
 	local needMatches = copyTable(self.searchParams)
 	local err
 
-	local function search(haystack, need)
+	local function search(haystack, need, translated)
+		if translated then translated = StripEscapes(translated):lower() end
 		for i=#need, 1, -1 do
-			if haystack:matchOrPattern(need[i]) then
+			if haystack:matchOrPattern(need[i]) or translated and translated:matchOrPattern(need[i]) then
 				table.remove(need, i)
 			end
 		end
@@ -1573,7 +1576,7 @@ function PassiveTreeViewClass:DoesNodeMatchSearchParams(build, node)
 	end
 
 	-- Check node name
-	err, needMatches = PCall(search, node.dn:lower(), needMatches)
+	err, needMatches = PCall(search, node.dn:lower(), needMatches, self.searchChinese and locale.PassiveName(node.id, node.dn, true))
 	if err then return false end
 	if #needMatches == 0 then
 		return true
@@ -1585,7 +1588,7 @@ function PassiveTreeViewClass:DoesNodeMatchSearchParams(build, node)
 	else
 		for index, line in ipairs(node.sd) do
 			-- Check display text first
-			err, needMatches = PCall(search, line:lower(), needMatches)
+			err, needMatches = PCall(search, line:lower(), needMatches, self.searchChinese and locale.Display(line, true))
 			if err then return false end
 			if #needMatches == 0 then
 				return true
@@ -1650,9 +1653,9 @@ function PassiveTreeViewClass:AddNodeName(tooltip, node, build)
 	if node.unlockConstraint and node.unlockConstraint.ascendancy then
 		tooltip.tooltipHeader = "ORACLE_" .. tooltip.tooltipHeader
 	end
-	local nodeName = node.dn
+	local nodeName = locale.PassiveName(node.id, node.dn)
 	if main.showFlavourText then
-		nodeName = "^xF8E6CA" .. node.dn
+		nodeName = "^xF8E6CA" .. nodeName
 	end
 	tooltip.center = true
 	tooltip:AddLine(24, launch.devModeAlt and (node.iname .. " ["..node.id.."]") or nodeName, "FONTIN")

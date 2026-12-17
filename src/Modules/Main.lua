@@ -13,6 +13,7 @@ local m_min = math.min
 local m_sin = math.sin
 local m_cos = math.cos
 local m_pi = math.pi
+local locale = require("Modules.Localization")
 
 LoadModule("GameVersions")
 LoadModule("Modules/Common")
@@ -79,7 +80,11 @@ function main:Init()
 	if not ignoreBuild then
 		self:SetMode("BUILD", false, "Unnamed build")
 	end
-	if launch.devMode or (GetScriptPath() == GetRuntimePath() and not launch.installedMode) then
+	if locale.macFont then
+		-- The native launcher refreshes src when the bundle changes.
+		self.userPath = GetScriptPath().."/../User/"
+		self.disableDevAutoSave = true
+	elseif launch.devMode or (GetScriptPath() == GetRuntimePath() and not launch.installedMode) then
 		-- If running in dev mode or standalone mode, put user data in the script path
 		self.userPath = GetScriptPath().."/"
 	else
@@ -224,6 +229,15 @@ function main:Init()
 	self.controls.about = new("ButtonControl"):ButtonControl({ "BOTTOMLEFT", self.anchorMain, "BOTTOMLEFT" }, { 72, 0, 68, 20 }, "About", function()
 		self:OpenAboutPopup()
 	end)
+	if locale.macFont then
+		self.controls.language = new("ButtonControl"):ButtonControl({ "BOTTOMLEFT", self.anchorMain, "BOTTOMLEFT" }, { 0, -24, 140, 20 }, function()
+			return locale.language == "zh-CN" and "English" or "简体中文"
+		end, function()
+			locale.SetLanguage(locale.language == "zh-CN" and "en" or "zh-CN")
+			self:SaveSettings()
+		end)
+		self.controls.language.tooltipText = "Switch between English and Simplified Chinese."
+	end
 	self.controls.applyUpdate = new("ButtonControl"):ButtonControl({ "BOTTOMLEFT", self.anchorMain, "BOTTOMLEFT" }, { 0, -24, 140, 20 }, "^x50E050Update Ready", function()
 		self:OpenUpdatePopup()
 	end)
@@ -234,7 +248,7 @@ function main:Init()
 		launch:CheckForUpdate()
 	end)
 	self.controls.checkUpdate.shown = function()
-		return not launch.devMode and (not launch.updateAvailable or launch.updateAvailable == "none")
+		return not locale.macFont and not launch.devMode and (not launch.updateAvailable or launch.updateAvailable == "none")
 	end
 	self.controls.checkUpdate.label = function()
 		return launch.updateCheckRunning and launch.updateProgress or "Check for Update"
@@ -252,7 +266,7 @@ function main:Init()
 	end
 	self.controls.devMode = new("LabelControl"):LabelControl({ "BOTTOMLEFT", self.anchorMain, "BOTTOMLEFT" }, { 0, -26, 0, 20 }, colorCodes.NEGATIVE .. "Dev Mode")
 	self.controls.devMode.shown = function()
-		return launch.devMode
+		return launch.devMode and not locale.macFont
 	end
 	self.controls.dismissToast = new("ButtonControl"):ButtonControl({ "BOTTOMLEFT", self.anchorMain, "BOTTOMLEFT" }, { 0, function() return -self.mainBarHeight + self.toastHeight end, 80, 20 }, "Dismiss", function()
 		self.toastMode = "HIDING"
@@ -265,7 +279,7 @@ function main:Init()
 	self.mainBarHeight = 58
 	self.toastMessages = { }
 
-	if launch.devMode and GetTime() >= 0 and GetTime() < 15000 then
+	if launch.devMode and not locale.macFont and GetTime() >= 0 and GetTime() < 15000 then
 		t_insert(self.toastMessages, [[
 ^xFF7700Warning: ^7Developer Mode active!
 The program is currently running in developer
@@ -601,6 +615,9 @@ function main:LoadSettings(ignoreBuild)
 					end
 				end
 			elseif node.elem == "Misc" then
+				if locale.macFont and node.attrib.interfaceLanguage then
+					locale.SetLanguage(node.attrib.interfaceLanguage)
+				end
 				if node.attrib.buildSortMode then
 					self.buildSortMode = node.attrib.buildSortMode
 				end
@@ -804,6 +821,7 @@ function main:SaveSettings()
 	end
 	t_insert(setXML, sharedItemList)
 	t_insert(setXML, { elem = "Misc", attrib = {
+		interfaceLanguage = locale.macFont and locale.language or nil,
 		buildSortMode = self.buildSortMode,
 		connectionProtocol = tostring(launch.connectionProtocol),
 		proxyURL = launch.proxyURL,
@@ -1908,6 +1926,14 @@ end
 do
 	local wrapTable = { }
 	function main:WrapString(str, height, width)
+		if locale.macFont and locale.language == "zh-CN" then
+			str = locale.Display(str)
+			if str:find("[\224-\239]") and not str:find("\n", 1, true) then
+				return locale.WrapCjk(str, width, function(text)
+					return locale.WidthRaw(height, "VAR", text)
+				end)
+			end
+		end
 		wipeTable(wrapTable)
 		local lineStart = 1
 		local lastSpace, lastBreak

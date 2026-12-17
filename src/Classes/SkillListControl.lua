@@ -3,6 +3,7 @@
 -- Class: Skill List
 -- Skill list control.
 --
+local locale = require("Modules.Localization")
 local ipairs = ipairs
 local t_insert = table.insert
 local t_remove = table.remove
@@ -80,18 +81,21 @@ end
 function SkillListClass:GetRowValue(column, index, socketGroup)
 	if column == 1 then
 		local label = socketGroup.displayLabel or "?"
+		if not socketGroup.label or socketGroup.label == "" then
+			label = locale.Display(label)
+		end
 		local currentMainSkill = self.skillsTab.build.mainSocketGroup == index
 		local disabled = not socketGroup.enabled
 		if disabled then
 			local colour = currentMainSkill and "" or "^x7F7F7F"
-			label = colour .. label .. " (Disabled)"
+			label = colour .. label .. locale.Text(" (Disabled)")
 		end
 		if currentMainSkill then 
 			local activeLabel = disabled and " (Forced Active)" or " (Active)"
-			label = label .. colorCodes.RELIC .. activeLabel
+			label = label .. colorCodes.RELIC .. locale.Text(activeLabel)
 		end
 		if socketGroup.includeInFullDPS then 
-			label = label .. colorCodes.CUSTOM .. " (FullDPS)"
+			label = label .. colorCodes.CUSTOM .. locale.Text(" (FullDPS)")
 		end
 		return label
 	end

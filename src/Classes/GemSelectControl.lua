@@ -4,6 +4,7 @@
 -- Gem selection combobox
 --
 
+local locale = require("Modules.Localization")
 local t_insert = table.insert
 local t_remove = table.remove
 local t_sort = table.sort
@@ -15,6 +16,23 @@ local gemTooltip = LoadModule("Classes/GemTooltip")
 
 local toolTipText = "Prefix tag searches with a colon and exclude tags with a dash. e.g. :fire:lightning:-cold:area"
 
+-- Search aliases only. Gem instances and exported builds retain the game IDs.
+local tagAliases = {
+	["主动"] = "grants_active_skill", ["辅助"] = "support", ["力量"] = "strength",
+	["敏捷"] = "dexterity", ["智慧"] = "intelligence", ["智力"] = "intelligence",
+	["攻击"] = "attack", ["法术"] = "spell", ["近战"] = "melee", ["投射物"] = "projectile",
+	["范围"] = "area", ["效果区域"] = "area", ["光环"] = "aura", ["持续时间"] = "duration",
+	["火焰"] = "fire", ["冰冷"] = "cold", ["闪电"] = "lightning", ["物理"] = "physical",
+	["混沌"] = "chaos", ["图腾"] = "totem", ["陷阱"] = "trap", ["召唤生物"] = "minion",
+	["持续吟唱"] = "channelling", ["引导"] = "channelling", ["诅咒"] = "curse", ["印记"] = "mark",
+	["位移"] = "travel", ["战吼"] = "warcry", ["触发"] = "trigger", ["手雷"] = "grenade",
+	["弹药"] = "ammunition", ["变形"] = "shapeshift", ["伙伴"] = "companion", ["猛击"] = "slam",
+}
+
+local function matchesGemName(gem, buf)
+	return gem and (buf:lower() == gem.name:lower() or buf:lower() == locale.Term("gems", gem.name, true):lower())
+end
+
 ---@class GemSelectControl: EditControl
 local GemSelectClass = newClass("GemSelectControl", "EditControl")
 
@@ -25,7 +43,10 @@ local GemSelectClass = newClass("GemSelectControl", "EditControl")
 ---@param changeFunc fun(...)
 ---@param forceTooltip boolean
 function GemSelectClass:GemSelectControl(anchor, rect, skillsTab, index, changeFunc, forceTooltip)
-	self:EditControl(anchor, rect, nil, nil, "^ %a':-")
+	self:EditControl(anchor, rect, nil, nil, locale.macFont and "^ %w':\128-\255-" or "^ %a':-")
+	self.inactiveText = function(buf)
+		return locale.Term("gems", buf)
+	end
 	self.controls.scrollBar = new("ScrollBarControl"):ScrollBarControl({ "TOPRIGHT", self, "TOPRIGHT" }, { -1, 0, 18, 0 }, (self.height - 4) * 4)
 	self.controls.scrollBar.y = function()
 		local width, height = self:GetSize()
@@ -138,7 +159,7 @@ function GemSelectClass:BuildList(buf)
 
 	self.controls.scrollBar.offset = 0
 	wipeTable(self.list)
-	self.searchStr = buf .. self.mode
+	self.searchStr = buf:gsub("：", ":") .. self.mode
 	self.mode = ""
 	if #self.searchStr > 0 then
 		local added = { }
@@ -150,7 +171,8 @@ function GemSelectClass:BuildList(buf)
 		t_remove(tagsList, 1)
 
 		-- Search for gem name using increasingly broad search patterns
-		local lowerSearch = searchTerm:lower()
+		local lowerSearch = searchTerm:lower():gsub("([%%%^%$%(%)%.%[%]%*%+%-%?])", "%%%1")
+		local searchChinese = lowerSearch:find("[\128-\255]")
 		local patternList = {
 			"^ " .. lowerSearch.."$", -- Exact match
 			"^" .. lowerSearch:gsub("%a", " %0%%l+") .. "$", -- Simple abbreviation ("CtF" -> "Cold to Fire")
@@ -160,13 +182,15 @@ function GemSelectClass:BuildList(buf)
 		for i, pattern in ipairs(patternList) do
 			local matchList = { }
 			for gemId, gemData in pairs(self.gems) do
-				if self:FilterSupport(gemId, gemData) and not added[gemId] and ((" "..gemData.name:lower()):match(pattern)) then
-					addThisGem = true
+				if self:FilterSupport(gemId, gemData) and not added[gemId] and ((" "..gemData.name:lower()):match(pattern)
+					or searchChinese and (" "..locale.Term("gems", gemData.name, true):lower()):match(pattern)) then
+					local addThisGem = true
 					if #tagsList > 0 then
 						for _, tag in ipairs(tagsList) do
 							local tagName = tag:gsub("%s+", ""):lower()
 							local negateTag = tagName:sub(1, 1) == "-"
 							if negateTag then tagName = tagName:sub(2) end
+							tagName = tagAliases[tagName] or tagName
 							if tagName == "active" then
 								tagName = "grants_active_skill"
 							elseif tagName == "int" then
@@ -375,7 +399,7 @@ end
 function GemSelectClass:SyncSelection()
 	self.selIndex = 0
 	for index, gemId in ipairs(self.list) do
-		if self.gems[gemId] and self.gems[gemId].name:lower() == self.buf:lower() then
+		if matchesGemName(self.gems[gemId], self.buf) then
 			self.selIndex = index
 			self:ScrollSelIntoView()
 			break
@@ -435,7 +459,7 @@ function GemSelectClass:UpdateGem(setText, addUndo, focusLost)
 	local gemId = self.list[m_max(self.selIndex, 1)]
 	-- don't process unless the buffer equals an actual gem, whether typed, clicked, or navigated with arrows
 	-- we don't nil the gemId here if it doesn't match because the imbuedGemSelect and slotGemSelect have different paths
-	local bufMatchesGem = (self.gems[gemId] and self.buf:lower() == self.gems[gemId].name:lower())
+	local bufMatchesGem = matchesGemName(self.gems[gemId], self.buf)
 
 	if self.buf:match("%S") and self.gems[gemId] then
 		self.gemId = gemId
@@ -562,7 +586,7 @@ function GemSelectClass:Draw(viewPort, noTooltip)
 					SetDrawColor(colorCodes.INTELLIGENCE)
 				end
 			end
-			local gemText = gemData and gemData.name or "<No matches>"
+			local gemText = gemData and locale.Term("gems", gemData.name) or "<No matches>"
 			DrawString(0, y, "LEFT", height - 4, "VAR", gemText)
 			if gemData then
 				if gemData.grantedEffect.support and self.sortCache.canSupport[gemId] and self.sortCache.dpsColor[gemId] ~= "" then

@@ -3,6 +3,7 @@
 -- Module: Build
 -- Loads and manages the current build.
 --
+local locale = require("Modules.Localization")
 local pairs = pairs
 local ipairs = ipairs
 local next = next
@@ -137,7 +138,7 @@ function buildMode:Init(dbFileName, buildName, buildXML, convertBuild, importLin
 			(self.anchorTopBarRight:GetPos() - 98 - 58
 			- self.controls.pointDisplay:GetSize() - self.controls.levelScalingButton:GetSize() - self.controls.characterLevel:GetSize()
 			- self.controls.back:GetSize() - self.controls.save:GetSize() - self.controls.saveAs:GetSize())
-		local bnw = DrawStringWidth(16, "VAR", self.buildName)
+		local bnw = locale.WidthRaw(16, "VAR", self.buildName)
 		self.strWidth = m_min(bnw, limit)
 		self.strLimited = bnw > limit
 		return self.strWidth + 98
@@ -151,7 +152,16 @@ function buildMode:Init(dbFileName, buildName, buildXML, convertBuild, importLin
 		DrawImage(nil, x + 92, y + 1, self.strWidth + 4, 18)
 		SetDrawColor(1, 1, 1)
 		SetViewport(x, y + 2, self.strWidth + 94, 16)
-		DrawString(0, 0, "LEFT", 16, "VAR", "Current build:  "..self.buildName)
+		local name = self.buildName
+		if not self.dbFileName and name == "Unnamed build" then
+			name = locale.Text(name)
+		end
+		if locale.macFont and locale.language == "zh-CN" then
+			locale.DrawRaw(0, 0, "LEFT", 16, "VAR", locale.Text("Current build:"))
+			locale.DrawRaw(94, 0, "LEFT", 16, "VAR", name)
+		else
+			locale.DrawRaw(0, 0, "LEFT", 16, "VAR", "Current build:  "..name)
+		end
 		SetViewport()
 		if control:IsMouseInBounds() then
 			SetDrawLayer(nil, 10)

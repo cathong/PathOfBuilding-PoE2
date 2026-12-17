@@ -3,6 +3,7 @@
 -- Class: Item DB
 -- Item DB control.
 --
+local locale = require("Modules.Localization")
 local pairs = pairs
 local ipairs = ipairs
 local t_insert = table.insert
@@ -155,37 +156,41 @@ function ItemDBClass:DoesItemMatchFilters(item)
 	if searchStr:match("%S") then
 		local found = false
 		local mode = self.controls.searchMode.selIndex
+		local chinese = locale.macFont and searchStr:find("[\224-\239]")
+		local function matches(text)
+			local err, match = PCall(string.matchOrPattern, text:lower(), searchStr)
+			if not err and match then return true end
+			if chinese then
+				err, match = PCall(string.matchOrPattern, locale.Display(text, true):lower(), searchStr)
+				return not err and match
+			end
+		end
 		if mode == 1 or mode == 2 then
-			local err, match = PCall(string.matchOrPattern, item.name:lower(), searchStr)
-			if not err and match then
+			if matches(item.name) then
 				found = true
 			end
 		end
 		if mode == 1 or mode == 3 then
 			for _, line in pairs(item.enchantModLines) do
-				local err, match = PCall(string.matchOrPattern, line.line:lower(), searchStr)
-				if not err and match then
+				if matches(line.line) then
 					found = true
 					break
 				end
 			end
 			for _, line in pairs(item.runeModLines) do
-				local err, match = PCall(string.matchOrPattern, line.line:lower(), searchStr)
-				if not err and match then
+				if matches(line.line) then
 					found = true
 					break
 				end
 			end
 			for _, line in pairs(item.implicitModLines) do
-				local err, match = PCall(string.matchOrPattern, line.line:lower(), searchStr)
-				if not err and match then
+				if matches(line.line) then
 					found = true
 					break
 				end
 			end
 			for _, line in pairs(item.explicitModLines) do
-				local err, match = PCall(string.matchOrPattern, line.line:lower(), searchStr)
-				if not err and match then
+				if matches(line.line) then
 					found = true
 					break
 				end
