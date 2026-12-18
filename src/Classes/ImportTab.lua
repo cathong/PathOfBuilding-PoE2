@@ -373,14 +373,14 @@ function ImportTabClass:ImportTab(build)
 	self.controls.buildPlannerSkillLabel = new("LabelControl"):LabelControl({ "TOPLEFT", self.controls.buildPlannerBuildName, "BOTTOMLEFT" }, { 188, 8, 0, 16 }, "^7Skill")
 	self.controls.buildPlannerItemLabel = new("LabelControl"):LabelControl({ "TOPLEFT", self.controls.buildPlannerBuildName, "BOTTOMLEFT" }, { 376, 8, 0, 16 }, "^7Item")
 	self.controls.buildPlannerSpec = new("DropDownControl"):DropDownControl({ "TOPLEFT", self.controls.buildPlannerTreeLabel, "BOTTOMLEFT" }, { 0, 2, 180, 20 }, {}, function(index, value)
-		self.exportSpecIndex = value.key
+		self.exportSpecIndex = value and value.key
 		updateBuildPlannerPath()
 	end, "^7Which passive tree to export")
 	self.controls.buildPlannerSkillSet = new("DropDownControl"):DropDownControl({ "LEFT", self.controls.buildPlannerSpec, "RIGHT" }, { 8, 0, 180, 20 }, {}, function(index, value)
-		self.exportSkillSetId = value.key
+		self.exportSkillSetId = value and value.key
 	end, "^7Which skill set to export")
 	self.controls.buildPlannerItemSet = new("DropDownControl"):DropDownControl({ "LEFT", self.controls.buildPlannerSkillSet, "RIGHT" }, { 8, 0, 180, 20 }, {}, function(index, value)
-		self.exportItemSetId = value.key
+		self.exportItemSetId = value and value.key
 	end, "^7Which item set to export")
 	self.controls.buildPlannerUseGeneratedItemText = new("CheckBoxControl"):CheckBoxControl({ "TOPLEFT", self.controls.buildPlannerSpec, "BOTTOMLEFT" }, { 0, 2, 18 }, "Generated text for empty item notes", function()
 		self.build.modFlag = true
@@ -495,7 +495,7 @@ function ImportTabClass:RefreshBuildPlannerSets()
 	local build = self.build
 	if not (build and build.treeTab and build.skillsTab and build.itemsTab) then return end
 
-	-- these shouldn't really ever be empty as even a fresh build will have default sets active
+	-- A list can be empty between deleting its last set and loading the next build.
 	local treeList = {}
 	for index, spec in ipairs(build.treeTab.specList) do
 		t_insert(treeList, { label = spec.title or "Default", key = index })

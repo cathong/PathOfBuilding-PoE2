@@ -167,6 +167,12 @@ describe("TestSkillsTab", function()
 
 				assert.are.equals(0, #build.skillsTab.skillSetOrderList)
 				assert.is_nil(build.skillsTab.skillSets[lastSkill])
+
+				build.importTab:RefreshBuildPlannerSets()
+				assert.is_nil(build.importTab.exportSkillSetId)
+				newBuild()
+				assert.is_nil(launch.promptMsg)
+				assert.are.equal(build.skillsTab.activeSkillSetId, build.importTab.exportSkillSetId)
 			end)
 		end)
 

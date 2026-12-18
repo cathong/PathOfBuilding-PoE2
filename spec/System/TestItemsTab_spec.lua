@@ -503,6 +503,12 @@ Ruby]])
 
 				assert.are.equals(0, #build.itemsTab.itemSetOrderList)
 				assert.is_nil(build.itemsTab.itemSets[lastConfig])
+
+				build.importTab:RefreshBuildPlannerSets()
+				assert.is_nil(build.importTab.exportItemSetId)
+				newBuild()
+				assert.is_nil(launch.promptMsg)
+				assert.are.equal(build.itemsTab.activeItemSetId, build.importTab.exportItemSetId)
 			end)
 		end)
 	end)
