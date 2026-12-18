@@ -5,6 +5,7 @@ describe("CompareTab calcs", function()
 	before_each(function()
 		newBuild()
 		originalGetCursorPos = GetCursorPos
+		cursorX, cursorY = originalGetCursorPos()
 		_G.GetCursorPos = function()
 			return cursorX, cursorY
 		end
