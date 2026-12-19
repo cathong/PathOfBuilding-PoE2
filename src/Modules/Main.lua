@@ -536,7 +536,12 @@ function main:OnFrame()
 end
 
 function main:OnKeyDown(key, doubleClick)
-	t_insert(self.inputEvents, { type = "KeyDown", key = key, doubleClick = doubleClick })
+	local event = { type = "KeyDown", key = key, doubleClick = doubleClick }
+	-- A quick drag can start and finish before the next Atlas frame.
+	if key == "LEFTBUTTON" and self.mode == "BUILD" and self.modes.BUILD.viewMode == "ATLAS" then
+		event.pressX, event.pressY = GetCursorPos()
+	end
+	t_insert(self.inputEvents, event)
 end
 
 function main:OnKeyUp(key)

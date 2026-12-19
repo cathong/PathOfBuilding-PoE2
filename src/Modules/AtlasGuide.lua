@@ -2,7 +2,8 @@
 -- application settings, never to the active character or the calculation engine.
 local locale = require("Modules.Localization")
 local routes = require("Modules.AtlasRoutes")
-local guide = { page = 1, scroll = 0, zoom = 1 }
+local art = require("Modules.AtlasArtwork")
+local guide = { page = 1, scroll = 0 }
 local floor, min, max = math.floor, math.min, math.max
 
 local function stageFor(route)
@@ -72,7 +73,7 @@ function guide:Restore()
 	end
 	self.textKey = nil
 	self.saved = main.atlasGuideV1
-	self.scroll, self.zoom, self.notice = 0, 1, nil
+	self.scroll, self.map, self.notice = 0, nil, nil
 end
 
 function guide:Save()
@@ -88,7 +89,7 @@ function guide:Save()
 end
 
 function guide:Select(route, step)
-	if route ~= self.route then self.zoom = 1 end
+	if self.map then self.map.cx, self.map.drag = nil, nil end
 	self.route = route
 	route.step = max(1, min(step, #route.nodes))
 	self.page, self.scroll, self.notice = 1, 0, nil
@@ -281,85 +282,154 @@ local function edge(a, b, color, thickness)
 	DrawImageQuad(nil, a.x + x, a.y + y, b.x + x, b.y + y, b.x - x, b.y - y, a.x - x, a.y - y)
 end
 
--- Project the game's coordinates. Zoom follows the selected node so every
--- branch remains reachable with the stage buttons and the arrow keys.
-local function positions(route, w, h, zoom)
+-- A uniform world-to-screen scale keeps the game's angles and distances.
+-- Recalculate the tightest pair only when switching trees or resizing.
+local function layout(route, w, h)
 	local root = route.nodes[0]
 	local left, right, top, bottom = root.x, root.x, root.y, root.y
-	for _, node in ipairs(route.nodes) do
+	local points, spacing = { [0] = { } }, math.huge
+	for i, node in ipairs(route.nodes) do
 		left, right = min(left, node.x), max(right, node.x)
 		top, bottom = min(top, node.y), max(bottom, node.y)
-	end
-	local sx, sy = (w - 44) / (right - left), (h - 44) / (bottom - top)
-	-- Allow the tall core tree to fill the available width.
-	sx, sy = min(sx, sy * 2.5) * zoom, min(sy, sx * 1.4) * zoom
-	local center = route.nodes[route.step]
-	local cx = zoom == 1 and (left + right) / 2 or center.x
-	local cy = zoom == 1 and (top + bottom) / 2 or center.y
-	local result, spacing = { }, 40
-	for i = 0, #route.nodes do
-		local node = route.nodes[i]
-		local x, y = floor(w / 2 + (node.x - cx) * sx), floor(h / 2 + (node.y - cy) * sy)
-		result[i] = { x = x, y = y }
+		points[i] = { }
 		for j = 0, i - 1 do
-			local other = result[j]
-			spacing = min(spacing, max(math.abs(x - other.x), math.abs(y - other.y)))
+			local other = route.nodes[j]
+			spacing = min(spacing, math.sqrt((node.x - other.x)^2 + (node.y - other.y)^2))
 		end
 	end
-	return result, min(17, max(6, floor((spacing - 1) / 2)))
+	local fit = min((w - 16) / (right - left + spacing), (h - 16) / (bottom - top + spacing))
+	return { route = route, w = w, h = h, points = points, spacing = spacing,
+		left = left, right = right, top = top, bottom = bottom,
+		fit = fit, scale = max(fit, 60 / spacing), limit = max(fit, 150 / spacing) }
+end
+
+-- Keep the active point in view without wasting half the canvas on the
+-- empty space beyond a leaf. Explicit panning still allows free inspection.
+local function focusAxis(pos, first, last, size, map)
+	local half = size / (2 * map.scale) - map.spacing * 0.65
+	if last - first <= 2 * half then return (first + last) / 2 end
+	return min(last - half, max(first + half, pos))
+end
+
+local function project(map)
+	local scale = map.scale
+	if not map.cx and scale == map.fit then
+		map.cx, map.cy = (map.left + map.right) / 2, (map.top + map.bottom) / 2
+	elseif not map.cx then
+		local focus = map.route.nodes[map.route.step]
+		map.cx = focusAxis(focus.x, map.left, map.right, map.w, map)
+		map.cy = focusAxis(focus.y, map.top, map.bottom, map.h, map)
+	end
+	map.cx = min(map.right, max(map.left, map.cx))
+	map.cy = min(map.bottom, max(map.top, map.cy))
+	for i = 0, #map.route.nodes do
+		local n, p = map.route.nodes[i], map.points[i]
+		p.x = floor(map.w / 2 + (n.x - map.cx) * scale)
+		p.y = floor(map.h / 2 + (n.y - map.cy) * scale)
+	end
+	map.radius = min(40, max(4, floor(map.spacing * scale * 0.37)))
+end
+
+-- Pin the world point under the cursor when zooming, and wait until release
+-- to distinguish a click from a drag that started on top of a node.
+local function navigate(self, map, x, y)
+	local mx, my = GetCursorPos()
+	mx, my = mx - x, my - y
+	local over = mx >= 0 and my >= 0 and mx < map.w and my < map.h
+	if main.popups[1] then map.drag, over = nil, false end
+	if not map.cx then project(map) end
+	if self.wheel ~= 0 and over then
+		local old = map.scale
+		map.scale = min(map.limit, max(map.fit, old * 1.25 ^ self.wheel))
+		map.cx = map.cx + (mx - map.w / 2) * (1 / old - 1 / map.scale)
+		map.cy = map.cy + (my - map.h / 2) * (1 / old - 1 / map.scale)
+		if map.scale == map.fit then map.cx = nil end
+		map.drag = nil
+	end
+	if self.pressX and not main.popups[1] then
+		local px, py = self.pressX - x, self.pressY - y
+		if px >= 0 and py >= 0 and px < map.w and py < map.h then
+			map.drag = { x = px, y = py, cx = map.cx, cy = map.cy }
+		end
+	end
+	local drag, click = map.drag
+	if drag then
+		local dx, dy = mx - drag.x, my - drag.y
+		if drag.moved or dx * dx + dy * dy > 16 then
+			drag.moved = true
+			map.cx, map.cy = drag.cx - dx / map.scale, drag.cy - dy / map.scale
+		end
+		if not IsKeyDown("LEFTBUTTON") then
+			click, map.drag = not drag.moved, nil
+		end
+	end
+	project(map)
+	if not over or (drag and drag.moved) then return end
+	local hover, distance
+	for i, p in ipairs(map.points) do
+		local dx, dy = mx - p.x, my - p.y
+		local d = dx * dx + dy * dy
+		if d <= (map.radius + 3)^2 and (not distance or d < distance) then
+			hover, distance = i, d
+		end
+	end
+	if click and hover then
+		self:Select(map.route, hover)
+		if map.radius < 15 then map.scale = 60 / map.spacing end
+		project(map)
+		return
+	end
+	return hover
 end
 
 function guide:DrawMap(x, y, w, h)
-	local route = self.route
-	local key = table.concat({ route.nodes[1].id, route.step, w, h, self.zoom }, "-")
-	if self.mapKey ~= key then
-		self.points, self.radius = positions(route, w, h, self.zoom)
-		self.mapKey = key
-	end
-	local points, radius = self.points, self.radius
-	local mx, my = GetCursorPos()
-	local hover, distance
-	if inside(x, y, w, h) then
-		for i, p in ipairs(points) do
-			local d = max(math.abs(mx - x - p.x), math.abs(my - y - p.y))
-			if d <= radius + 2 and (not distance or d < distance) then
-				hover, distance = i, d
-			end
-		end
-		if hover and self.click then
-			self:Select(route, hover)
-			if radius <= 10 then self.zoom = min(4, self.zoom * 2) end
-		end
-	end
+	local map, route = self.map, self.route
+	local hover = navigate(self, map, x, y)
+	local points, radius = map.points, map.radius
 	local stage, first = stageFor(route)
 	local step = route.step
 	local parents = { }
 	for _, index in ipairs(route.adjacent[step]) do parents[index] = true end
 	SetViewport(x, y, w, h)
+	rect(0, 0, w, h, bg)
 	for i, n in ipairs(route.nodes) do
 		for _, from in ipairs(n.links) do
 			local marked = route.done[i] and (from == 0 or route.done[from])
-			edge(points[i], points[from], marked and mint or border, marked and 3 or 2)
+			local active = i >= first and i <= stage.last
+			edge(points[i], points[from], marked and mint or active and "^x527FA7" or border, marked and 3 or 2)
 		end
 	end
 	for i in pairs(parents) do edge(points[i], points[step], gold, 3) end
 	local function drawPoint(i)
 		local p = points[i]
 		local selected = step == i
-		local r = selected and max(radius + 2, 11) or radius
+		local r = selected and max(radius + 2, 10) or radius
+		if p.x < -r - 6 or p.x > w + r or p.y < -r - 6 or p.y > h + r then return end
 		local done = route.done[i] or i == 0
 		local inStage = i >= first and i <= stage.last
 		local outline = selected and gold or hover == i and white or done and mint
-			or parents[i] and gold or inStage and "^x81B8E7" or border
-		local fill = selected and gold or done and darkMint or inStage and blue or panel
-		rect(p.x - r, p.y - r, r * 2, r * 2, outline)
-		local inset = r - 2
-		rect(p.x - inset, p.y - inset, inset * 2, inset * 2, fill)
-		local size = min(17, max(9, floor(r * 1.38)))
-		label(p.x, p.y - size / 2, size, i == 0 and "起" or tostring(i),
-			selected and bg or done and mint or white, true)
-		if i > 0 and route.nodes[i].option and r >= 9 then
-			rect(p.x + r - 5, p.y - r, 5, 5, selected and bg or gold)
+			or inStage and "^x81B8E7"
+		local node = route.nodes[i]
+		if i ~= 0 and art.nodes then
+			art:Draw(node.id, p.x, p.y, r, (selected or done) and 3 or outline and 2 or 1, outline)
+			-- The full-tree overview may have only a few pixels per node.
+			-- Keep the art visible and reveal numbers as soon as they fit.
+			if r >= 10 or hover == i then
+				local size = min(18, max(14, floor(r * 0.8)))
+				local bx, by = p.x + floor(r * 0.7), p.y + floor(r * 0.68)
+				local bw, bh = floor(size * (i < 10 and 0.86 or 1.34)), size + 3
+				rect(bx - floor(bw / 2), by - floor(bh / 2), bw, bh, selected and gold or done and darkMint or panel)
+				label(bx, by - size / 2, size, tostring(i), selected and bg or done and mint or white, true)
+			end
+		else
+			local half = min(r, 16)
+			rect(p.x - half, p.y - half, half * 2, half * 2, outline or border)
+			rect(p.x - half + 2, p.y - half + 2, half * 2 - 4, half * 2 - 4, done and darkMint or panel)
+			local size = min(17, max(9, floor(half * 1.3)))
+			label(p.x, p.y - size / 2, size, i == 0 and "起" or tostring(i), outline or white, true)
+		end
+		if node.option and r >= 12 then
+			rect(p.x + floor(r * 0.65), p.y - floor(r * 0.85), 5, 5, gold)
 		end
 	end
 	for i = 0, #route.nodes do
@@ -368,15 +438,16 @@ function guide:DrawMap(x, y, w, h)
 	drawPoint(step)
 	SetViewport()
 	local hint = hover and ("第 " .. hover .. " 点   " .. route.nodes[hover].name)
-		or (radius <= 10 and "点击节点自动放大" or w >= 350 and "金色当前   绿色已点   蓝色本阶段   金角可选" or "金色当前   绿色已点")
-	label(x + w / 2, y + h + 6, min(14, floor(w / (hover and 20 or 14))), hint, hover and gold or muted, true)
+		or (radius < 10 and "点击节点放大查看点号" or w >= 375 and "滚轮缩放   拖动平移   金色当前   绿色已点   蓝色本阶段" or "滚轮缩放   拖动平移")
+	local size = min(14, floor(14 * (w - 6) / max(1, locale.WidthRaw(14, "VAR", hint))))
+	label(x + w / 2, y + h + 6, size, hint, hover and gold or muted, true)
 end
 
 local function describe(route, page, width)
-	local lines, height = { }, 0
+	local lines, height, indent = { }, 0, 0
 	local function paragraph(text, size, color, gap)
 		-- Reserve space for closing punctuation, which should not start a line.
-		local wrapped = locale.WrapCjk(text, width - size, function(s)
+		local wrapped = locale.WrapCjk(text, width - indent - size, function(s)
 			return locale.WidthRaw(size, "VAR", s)
 		end)
 		for i = 2, #wrapped do
@@ -388,7 +459,7 @@ local function describe(route, page, width)
 		end
 		if wrapped[#wrapped] == "" then wrapped[#wrapped] = nil end
 		for _, line in ipairs(wrapped) do
-			lines[#lines + 1] = { y = height, text = line, size = size, color = color }
+			lines[#lines + 1] = { x = indent, y = height, text = line, size = size, color = color }
 			height = height + size + 6
 		end
 		height = height + (gap or 9)
@@ -409,8 +480,10 @@ local function describe(route, page, width)
 				break
 			end
 		end
+		if art.nodes then indent = 74 end
 		paragraph(i .. " / " .. #route.nodes .. "    " .. n.name, 21, gold, 1)
 		paragraph(n.english, 15, muted)
+		if art.nodes then indent, height = 0, max(72, height) end
 		paragraph("从" .. links .. "接入  /  " .. (route.done[i] and "已标记" or connected(route, i) and "前置已连通" or "前置未标记"), 15, muted, 3)
 		if n.gate then paragraph("解锁条件    " .. n.gate, 16, gold, 7) end
 		if n.option then
@@ -431,7 +504,7 @@ end
 
 function guide:DrawText(x, y, w, h)
 	local route = self.route
-	local key = table.concat({ route.nodes[1].id, route.step, self.page, route.count, w }, "-")
+	local key = table.concat({ route.nodes[1].id, route.step, self.page, route.count, w, art.nodes and 1 or 0 }, "-")
 	if key ~= self.textKey then
 		self.text = describe(route, self.page, w - 12)
 		self.textKey = key
@@ -453,11 +526,14 @@ function guide:DrawText(x, y, w, h)
 	end
 	self.scroll = min(limit, max(0, self.scroll))
 	SetViewport(x, y, w, h)
+	if self.page == 1 and art.nodes and self.scroll < 66 then
+		art:Draw(route.nodes[route.step].id, 33, 33 - self.scroll, 33, 3, gold)
+	end
 	for _, line in ipairs(self.text.lines) do
 		local offset = line.y - self.scroll
 		if offset > h then break end
 		if offset + line.size >= 0 then
-			label(0, offset, line.size, line.text, line.color)
+			label(line.x, offset, line.size, line.text, line.color)
 		end
 	end
 	if limit > 0 then
@@ -469,6 +545,7 @@ function guide:DrawText(x, y, w, h)
 end
 
 function guide:Draw(view, events)
+	if not art.path then art:Load() end
 	if not self.route or self.saved ~= main.atlasGuideV1 then self:Restore() end
 	local route = self.route
 	local x, y = view.x + 10, view.y + 8
@@ -483,11 +560,13 @@ function guide:Draw(view, events)
 	local leftW = w - rightW - 10
 	local right = x + leftW + 10
 	local top, bottom = y + 116, y + h
-	self.click = false
+	self.click, self.wheel, self.pressX, self.pressY = false, 0, nil, nil
 	for _, e in pairs(events) do
 		if e.type == "KeyDown" then
 			if e.key == "LEFTBUTTON" then
-				self.click = true
+				local mx, my = GetCursorPos()
+				self.pressX, self.pressY = e.pressX or mx, e.pressY or my
+				self.click = math.abs(mx - self.pressX) <= 4 and math.abs(my - self.pressY) <= 4
 			elseif (e.key == "LEFT" or e.key == "RIGHT") and not IsKeyDown("CTRL") then
 				self:Select(route, route.step + (e.key == "LEFT" and -1 or 1))
 			elseif e.key == "WHEELUP" or e.key == "WHEELDOWN" then
@@ -495,7 +574,7 @@ function guide:Draw(view, events)
 				if inside(right, top, rightW, bottom - top) then
 					self.scroll = self.scroll - delta * 65
 				elseif inside(x, top, leftW, bottom - top) then
-					self.zoom = min(4, max(1, self.zoom + delta * 0.5))
+					self.wheel = self.wheel + delta
 				end
 			end
 		end
@@ -535,11 +614,40 @@ function guide:Draw(view, events)
 	end
 
 	rect(x, top, leftW, bottom - top, panel)
+	local mapWidth, mapHeight = leftW - 10, bottom - top - 104
+	if not self.map or self.map.route ~= route or self.map.w ~= mapWidth or self.map.h ~= mapHeight then
+		self.map = layout(route, mapWidth, mapHeight)
+	end
+	local map = self.map
 	local mapW = (leftW - 20) / 3
-	if button(x + 6, top + 6, mapW, 26, "全图", self.zoom == 1) then self.zoom = 1 end
-	if button(x + 10 + mapW, top + 6, mapW, 26, "放大", self.zoom > 1) then self.zoom = min(4, self.zoom + 1) end
-	if button(x + 14 + 2 * mapW, top + 6, mapW, 26, "找未点") then self:FindNext(1) end
-	self:DrawMap(x + 5, top + 38, leftW - 10, bottom - top - 104)
+	local compact = leftW < 320
+	local zoomW = compact and 0 or 64
+	local toolW = floor((leftW - 24 - zoomW) / 4)
+	local font = compact and 12 or 14
+	if button(x + 6, top + 6, toolW, 26, "全图", map.scale == map.fit, font) then
+		map.cx, map.scale = nil, map.fit
+	end
+	if button(x + 10 + toolW, top + 6, toolW, 26, "定位", false, font) then
+		map.cx, map.scale = nil, min(map.limit, max(map.fit * 1.1, map.scale, 60 / map.spacing))
+	end
+	if not compact then
+		local zx = x + 14 + 2 * toolW
+		if button(zx, top + 6, 28, 26, "-", false, 18) then
+			map.scale = max(map.fit, map.scale / 1.25)
+			if map.scale == map.fit then map.cx = nil end
+		end
+		if button(zx + 32, top + 6, 28, 26, "+", false, 18) then map.scale = min(map.limit, map.scale * 1.25) end
+	end
+	if button(x + 14 + 2 * toolW + zoomW, top + 6, toolW, 26, "找未点", false, font) then self:FindNext(1) end
+	local source = art.nodes and (compact and "网页" or "PoE2DB") or art.pending and (art.pending .. "/3") or (compact and "原图" or "下载原图")
+	if button(x + 18 + 3 * toolW + zoomW, top + 6, toolW, 26, source, false, font) then
+		if art.nodes then
+			OpenURL(art:StageURL(route, stage.last))
+		else
+			art:Download()
+		end
+	end
+	self:DrawMap(x + 5, top + 38, mapWidth, mapHeight)
 	if button(x + 6, bottom - 33, mapW, 27, "上一点") then self:Select(route, route.step - 1) end
 	label(x + leftW / 2, bottom - 27, 15, route.step .. " / " .. #route.nodes, gold, true)
 	if button(x + 14 + 2 * mapW, bottom - 33, mapW, 27, "下一点") then self:Select(route, route.step + 1) end

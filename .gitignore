@@ -12,6 +12,7 @@ inspect.lua
 # Personal build libraries and saved plans belong outside the source repository.
 /[Pp][Oo][Bb]/
 /User/
+/src/Atlas-1.0/
 AtlasPlans.xml
 GenesisPlans.json
 Builds/
