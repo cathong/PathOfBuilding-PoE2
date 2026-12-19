@@ -164,7 +164,7 @@ function guide:Search()
 				for i, node in ipairs(route.nodes) do
 					local body = table.concat({ route.name, node.name, node.english, node.effect, node.choice or "", node.gate or "" }, " ")
 					if number == i or (not number and body:lower():find(term, 1, true)) then
-						table.insert(matches, { route = route, step = i, label = route.name .. "     " .. i .. "    " .. node.name })
+						table.insert(matches, { route = route, step = i, label = route.name .. "   " .. i .. "   " .. node.name })
 					end
 				end
 			end
@@ -177,14 +177,17 @@ function guide:Search()
 			main:ClosePopup()
 		end
 	end
-	controls.query = new("EditControl"):EditControl(nil, { 0, 24, 460, 25 }, "",
-		"全树搜索中英文名称、效果，或输入当前树的点号", "%c", 60, search)
+	-- EditControl's prompt is a permanent prefix. Leave the field's full
+	-- width to the query, including while editing mixed CJK/Latin text.
+	controls.query = new("EditControl"):EditControl(nil, { 0, 24, 460, 25 }, "", nil, "%c", 60, search, nil, nil, true)
+	controls.query:SetPlaceholder("输入中英文名称、效果或本树点号")
+	controls.query.enterFunc = function() selectResult(1) end
 	controls.summary = new("LabelControl"):LabelControl(nil, { 0, 59, 0, 15 }, function()
 		if #matches == 0 then return "未找到节点，请换关键词" end
-		return ("%d - %d  /  %d"):format(offset + 1, min(offset + rows, #matches), #matches)
+		return ("%d - %d  /  %d     回车打开本页首项"):format(offset + 1, min(offset + rows, #matches), #matches)
 	end)
 	for row = 1, rows do
-		local button = new("ButtonControl"):ButtonControl(nil, { 0, 82 + (row - 1) * 31, 460, 27 }, function()
+		local button = new("ButtonControl"):ButtonControl(nil, { 0, 83 + (row - 1) * 31, 460, 24 }, function()
 			return matches[offset + row] and matches[offset + row].label or ""
 		end, function() selectResult(row) end)
 		button.shown = function() return matches[offset + row] ~= nil end
@@ -196,6 +199,8 @@ function guide:Search()
 	controls.next = new("ButtonControl"):ButtonControl(nil, { 0, 309, 145, 25 }, "下一页", function()
 		if offset + rows < #matches then offset = offset + rows end
 	end)
+	controls.prev.enabled = function() return offset > 0 end
+	controls.next.enabled = function() return offset + rows < #matches end
 	controls.close = new("ButtonControl"):ButtonControl(nil, { 155, 309, 145, 25 }, "关闭", function() main:ClosePopup() end)
 	search("")
 	main:OpenPopup(500, 356, "查找异界节点", controls, 1, "query", "close")
@@ -209,10 +214,16 @@ function guide:OpenCalculator()
 	for i, label in ipairs(labels) do
 		local y = 64 + (i - 1) * 34
 		controls["label"..i] = new("LabelControl"):LabelControl(nil, { -93, y, 0, 16 }, label)
-		controls[i] = new("EditControl"):EditControl(nil, { 94, y - 3, 145, 23 },
-			route.sample and route.sample[i] or "", i == 1 and "整数" or "数字", i == 1 and "^0-9" or "^0-9.", 10)
+		controls[i] = new("EditControl"):EditControl(nil, { 94, y - 3, 180, 23 },
+			route.sample and route.sample[i] or "", nil, i == 1 and "^0-9" or "^0-9.", 10)
+		controls[i]:SetPlaceholder(i == 1 and "正整数" or "数字")
+		if i > 1 then controls[i]:AddToTabGroup(controls[1]) end
 	end
-	controls.hint = new("LabelControl"):LabelControl(nil, { 0, 25, 0, 15 }, "收支用同一通货。计入失败耗时，不计未售库存。")
+	controls.hint = new("LabelControl"):LabelControl(nil, { 0, 25, 0, 15 }, "收支用同一通货，计入失败耗时，不计未售库存。Tab 换行。")
+	local function amount(value)
+		if math.abs(value) >= 1e7 then return ("%.4g"):format(value) end
+		return ("%.2f"):format(value)
+	end
 	controls.result = new("LabelControl"):LabelControl(nil, { 0, 208, 0, 16 }, function()
 		local count, minutes = tonumber(controls[1].buf), tonumber(controls[2].buf)
 		local income, cost = tonumber(controls[3].buf), tonumber(controls[4].buf)
@@ -220,13 +231,14 @@ function guide:OpenCalculator()
 			return "填写四项后试算，图数和用时须大于零"
 		end
 		local net = income - cost
-		return ("净收益 %.2f    每图 %.2f    每小时 %.2f"):format(net, net / count, net * 60 / minutes)
+		return ("净收益 %s  每图 %s  每小时 %s"):format(amount(net), amount(net / count), amount(net * 60 / minutes))
 	end)
 	controls.close = new("ButtonControl"):ButtonControl(nil, { 0, 248, 180, 25 }, "保留至退出并关闭", function()
 		route.sample = { }
 		for i = 1, 4 do route.sample[i] = controls[i].buf end
 		main:ClosePopup()
 	end)
+	controls[4].enterFunc = controls.close.onClick
 	main:OpenPopup(520, 292, route.name .. "   收益试算", controls, "close", 1, "close")
 end
 
@@ -252,7 +264,8 @@ end
 local function button(x, y, w, h, text, active, size)
 	local hover = inside(x, y, w, h)
 	rect(x, y, w, h, active and gold or hover and muted or border)
-	rect(x + 1, y + 1, w - 2, h - 2, hover and blue or active and darkGold or panel)
+	-- At fractional display scaling a single virtual pixel can disappear.
+	rect(x + 2, y + 2, w - 4, h - 4, hover and blue or active and darkGold or panel)
 	size = size or 15
 	label(x + w / 2, y + (h - size) / 2, size, text, active and gold or white, true)
 	return hover and guide.click
@@ -313,7 +326,7 @@ function guide:DrawMap(x, y, w, h)
 		end
 		if hover and self.click then
 			self:Select(route, hover)
-			if radius <= 7 then self.zoom = min(4, self.zoom * 2.5) end
+			if radius <= 10 then self.zoom = min(4, self.zoom * 2) end
 		end
 	end
 	local stage, first = stageFor(route)
@@ -338,8 +351,9 @@ function guide:DrawMap(x, y, w, h)
 			or parents[i] and gold or inStage and "^x81B8E7" or border
 		local fill = selected and gold or done and darkMint or inStage and blue or panel
 		rect(p.x - r, p.y - r, r * 2, r * 2, outline)
-		rect(p.x - r + 1, p.y - r + 1, r * 2 - 2, r * 2 - 2, fill)
-		local size = min(17, floor(r * 1.38))
+		local inset = r - 2
+		rect(p.x - inset, p.y - inset, inset * 2, inset * 2, fill)
+		local size = min(17, max(9, floor(r * 1.38)))
 		label(p.x, p.y - size / 2, size, i == 0 and "起" or tostring(i),
 			selected and bg or done and mint or white, true)
 		if i > 0 and route.nodes[i].option and r >= 9 then
@@ -352,16 +366,25 @@ function guide:DrawMap(x, y, w, h)
 	drawPoint(step)
 	SetViewport()
 	local hint = hover and ("第 " .. hover .. " 点   " .. route.nodes[hover].name)
-		or (radius <= 7 and "点击节点自动放大" or w >= 350 and "金色当前   绿色已点   蓝色本阶段   金角可选" or "金色当前   绿色已点")
+		or (radius <= 10 and "点击节点自动放大" or w >= 350 and "金色当前   绿色已点   蓝色本阶段   金角可选" or "金色当前   绿色已点")
 	label(x + w / 2, y + h + 6, min(14, floor(w / (hover and 20 or 14))), hint, hover and gold or muted, true)
 end
 
 local function describe(route, page, width)
 	local lines, height = { }, 0
 	local function paragraph(text, size, color, gap)
-		local wrapped = locale.WrapCjk(text, width, function(s)
+		-- Reserve space for closing punctuation, which should not start a line.
+		local wrapped = locale.WrapCjk(text, width - size, function(s)
 			return locale.WidthRaw(size, "VAR", s)
 		end)
+		for i = 2, #wrapped do
+			local mark = wrapped[i]:sub(1, 3)
+			if mark == "。" or mark == "，" or mark == "、" or mark == "）" or mark == "！" or mark == "？" then
+				wrapped[i - 1] = wrapped[i - 1] .. mark
+				wrapped[i] = wrapped[i]:sub(4)
+			end
+		end
+		if wrapped[#wrapped] == "" then wrapped[#wrapped] = nil end
 		for _, line in ipairs(wrapped) do
 			lines[#lines + 1] = { y = height, text = line, size = size, color = color }
 			height = height + size + 6
@@ -378,6 +401,7 @@ local function describe(route, page, width)
 		local stage, first, stageIndex = stageFor(route)
 		local links = n.links[1] == 0 and "起点" or ("第 " .. table.concat(n.links, " 或 ") .. " 点")
 		for _, other in ipairs(route.adjacent[i]) do
+			if other == 0 then break end
 			if route.done[other] then
 				links = "第 " .. other .. " 点"
 				break
@@ -516,7 +540,7 @@ function guide:Draw(view, events)
 		end
 	end
 	self:DrawText(right + 14, top + 46, rightW - 22, bottom - top - 116)
-	rect(right + 8, bottom - 65, rightW - 16, 1, border)
+	rect(right + 8, bottom - 65, rightW - 16, 2, border)
 	local hint = self.notice or (self.page == 1 and "仅记录游戏中已点的节点" or "试算只保留到本次退出")
 	if not self.notice and self.text.height > bottom - top - 116 then
 		hint = rightW < 280 and "手动记录   /   滚轮阅读" or hint .. "  /  滚轮阅读"
