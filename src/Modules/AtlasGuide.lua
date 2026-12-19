@@ -182,9 +182,11 @@ function guide:Search()
 	controls.query = new("EditControl"):EditControl(nil, { 0, 24, 460, 25 }, "", nil, "%c", 60, search, nil, nil, true)
 	controls.query:SetPlaceholder("输入中英文名称、效果或本树点号")
 	controls.query.enterFunc = function() selectResult(1) end
+	-- Labels share the renderer's colour with the last control drawn.
+	-- Give them explicit colours even when a nearby button is disabled.
 	controls.summary = new("LabelControl"):LabelControl(nil, { 0, 59, 0, 15 }, function()
-		if #matches == 0 then return "未找到节点，请换关键词" end
-		return ("%d - %d  /  %d     回车打开本页首项"):format(offset + 1, min(offset + rows, #matches), #matches)
+		if #matches == 0 then return "^7未找到节点，请换关键词" end
+		return ("^7%d - %d  /  %d     回车打开本页首项"):format(offset + 1, min(offset + rows, #matches), #matches)
 	end)
 	for row = 1, rows do
 		local button = new("ButtonControl"):ButtonControl(nil, { 0, 83 + (row - 1) * 31, 460, 24 }, function()
@@ -213,13 +215,13 @@ function guide:OpenCalculator()
 	local labels = { "完成图数", "总用时（分钟）", "已售及通货收入", "石板、门票等总成本" }
 	for i, label in ipairs(labels) do
 		local y = 64 + (i - 1) * 34
-		controls["label"..i] = new("LabelControl"):LabelControl(nil, { -93, y, 0, 16 }, label)
+		controls["label"..i] = new("LabelControl"):LabelControl(nil, { -93, y, 0, 16 }, "^7" .. label)
 		controls[i] = new("EditControl"):EditControl(nil, { 94, y - 3, 180, 23 },
 			route.sample and route.sample[i] or "", nil, i == 1 and "^0-9" or "^0-9.", 10)
 		controls[i]:SetPlaceholder(i == 1 and "正整数" or "数字")
 		if i > 1 then controls[i]:AddToTabGroup(controls[1]) end
 	end
-	controls.hint = new("LabelControl"):LabelControl(nil, { 0, 25, 0, 15 }, "收支用同一通货，计入失败耗时，不计未售库存。Tab 换行。")
+	controls.hint = new("LabelControl"):LabelControl(nil, { 0, 25, 0, 15 }, "^7收支用同一通货，计入失败耗时，不计未售库存。Tab 换行。")
 	local function amount(value)
 		if math.abs(value) >= 1e7 then return ("%.4g"):format(value) end
 		return ("%.2f"):format(value)
@@ -228,10 +230,10 @@ function guide:OpenCalculator()
 		local count, minutes = tonumber(controls[1].buf), tonumber(controls[2].buf)
 		local income, cost = tonumber(controls[3].buf), tonumber(controls[4].buf)
 		if not count or count <= 0 or not minutes or minutes <= 0 or not income or not cost then
-			return "填写四项后试算，图数和用时须大于零"
+			return "^7填写四项后试算，图数和用时须大于零"
 		end
 		local net = income - cost
-		return ("净收益 %s  每图 %s  每小时 %s"):format(amount(net), amount(net / count), amount(net * 60 / minutes))
+		return ("^xF4C77C净收益 %s  每图 %s  每小时 %s"):format(amount(net), amount(net / count), amount(net * 60 / minutes))
 	end)
 	controls.close = new("ButtonControl"):ButtonControl(nil, { 0, 248, 180, 25 }, "保留至退出并关闭", function()
 		route.sample = { }
@@ -435,6 +437,20 @@ function guide:DrawText(x, y, w, h)
 		self.textKey = key
 	end
 	local limit = max(0, self.text.height - h)
+	local thumb = max(14, h * h / self.text.height)
+	local track = inside(x + w - 12, y, 12, h)
+	if limit <= 0 or not IsKeyDown("LEFTBUTTON") or main.popups[1] then
+		self.dragOffset = nil
+	end
+	if limit > 0 and (self.dragOffset or (self.click and track)) then
+		local _, cursorY = GetCursorPos()
+		local pos = cursorY - y
+		if not self.dragOffset then
+			local within = pos - (h - thumb) * self.scroll / limit
+			self.dragOffset = within >= 0 and within < thumb and within or thumb / 2
+		end
+		self.scroll = floor((pos - self.dragOffset) * limit / (h - thumb))
+	end
 	self.scroll = min(limit, max(0, self.scroll))
 	SetViewport(x, y, w, h)
 	for _, line in ipairs(self.text.lines) do
@@ -445,9 +461,9 @@ function guide:DrawText(x, y, w, h)
 		end
 	end
 	if limit > 0 then
-		rect(w - 4, 0, 3, h, border)
-		local thumb = max(14, h * h / self.text.height)
-		rect(w - 4, (h - thumb) * self.scroll / limit, 3, thumb, gold)
+		local barWidth = (track or self.dragOffset) and 9 or 5
+		rect(w - barWidth - 1, 0, barWidth, h, border)
+		rect(w - barWidth - 1, (h - thumb) * self.scroll / limit, barWidth, thumb, gold)
 	end
 	SetViewport()
 end
