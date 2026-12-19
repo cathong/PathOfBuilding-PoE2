@@ -615,6 +615,7 @@ function main:LoadSettings(ignoreBuild)
 					end
 				end
 			elseif node.elem == "Misc" then
+				self.atlasGuideV1 = node.attrib.atlasGuideV1
 				if locale.macFont and node.attrib.interfaceLanguage then
 					locale.SetLanguage(node.attrib.interfaceLanguage)
 				end
@@ -822,6 +823,7 @@ function main:SaveSettings()
 	t_insert(setXML, sharedItemList)
 	t_insert(setXML, { elem = "Misc", attrib = {
 		interfaceLanguage = locale.macFont and locale.language or nil,
+		atlasGuideV1 = self.atlasGuideV1,
 		buildSortMode = self.buildSortMode,
 		connectionProtocol = tostring(launch.connectionProtocol),
 		proxyURL = launch.proxyURL,
