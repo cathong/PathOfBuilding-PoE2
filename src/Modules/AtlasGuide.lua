@@ -302,6 +302,11 @@ local function layout(route, w, h)
 			spacing = min(spacing, math.sqrt((node.x - other.x)^2 + (node.y - other.y)^2))
 		end
 	end
+	-- The unnumbered landmarks can be much closer together than the
+	-- recommended nodes. Only the numbered path needs room for badges.
+	local routeSpacing = spacing
+	local pathScale = min((w - 76) / (right - left), (h - 76) / (bottom - top))
+	local pathX, pathY = (left + right) / 2, (top + bottom) / 2
 	if route.context then
 		local all = { }
 		for i = 0, #route.nodes do table.insert(all, route.nodes[i]) end
@@ -315,15 +320,21 @@ local function layout(route, w, h)
 		end
 	end
 	local fit = min((w - 16) / (right - left + spacing), (h - 16) / (bottom - top + spacing))
-	return { route = route, context = route.context, w = w, h = h, points = points, spacing = spacing,
+	local map = { route = route, context = route.context, w = w, h = h, points = points, spacing = spacing, routeSpacing = routeSpacing,
 		left = left, right = right, top = top, bottom = bottom,
 		fit = fit, scale = max(fit, 60 / spacing), limit = max(fit, 150 / spacing) }
+	-- Show the entire suggested path on entry when its labels will fit.
+	if route.context and pathScale * routeSpacing >= 34 and pathScale > fit then
+		map.scale = min(pathScale, map.scale)
+		map.cx, map.cy = pathX, pathY
+	end
+	return map
 end
 
 -- Keep the active point in view without wasting half the canvas on the
 -- empty space beyond a leaf. Explicit panning still allows free inspection.
 local function focusAxis(pos, first, last, size, map)
-	local half = size / (2 * map.scale) - map.spacing * 0.65
+	local half = max(0, size / 2 - max(25, map.spacing * map.scale * 0.65)) / map.scale
 	if last - first <= 2 * half then return (first + last) / 2 end
 	return min(last - half, max(first + half, pos))
 end
@@ -345,6 +356,30 @@ local function project(map)
 		p.y = floor(map.h / 2 + (n.y - map.cy) * scale)
 	end
 	map.radius = min(40, max(4, floor(map.spacing * scale * 0.37)))
+	map.showNumbers = map.radius >= 10 or map.routeSpacing * scale >= 28
+end
+
+-- Button zoom keeps the selected node in place, even near an edge. When
+-- panned away from the selection, keep the user's viewport centre instead.
+local function zoomButton(map, factor)
+	if not map.cx then project(map) end
+	local old = map.scale
+	map.scale = min(map.limit, max(map.fit, old * factor))
+	if map.scale == map.fit then
+		map.cx = nil
+		return
+	end
+	local pt = map.points[map.route.step]
+	if pt.x < 0 or pt.x >= map.w or pt.y < 0 or pt.y >= map.h then return end
+	local node = map.route.nodes[map.route.step]
+	local margin = min(50, max(25, map.spacing * map.scale * 0.37 + 10))
+	local function anchor(pos, centre, size)
+		local span = max(0, size / 2 - margin)
+		local offset = min(span, max(-span, (pos - centre) * old))
+		return pos - offset / map.scale
+	end
+	map.cx = anchor(node.x, map.cx, map.w)
+	map.cy = anchor(node.y, map.cy, map.h)
 end
 
 -- Pin the world point under the cursor when zooming, and wait until release
@@ -436,7 +471,10 @@ function guide:DrawMap(x, y, w, h)
 		for _, from in ipairs(n.links) do
 			local marked = route.done[i] and (from == 0 or route.done[from])
 			local active = i >= first and i <= stage.last
-			if not route.free then edge(points[i], points[from], marked and mint or active and "^x527FA7" or border, marked and 3 or 2) end
+			if not route.free then
+				local color = marked and mint or active and "^x77B4E9" or route.slot and "^x58758E" or border
+				edge(points[i], points[from], color, (marked or active) and 3 or 2)
+			end
 		end
 	end
 	for i in pairs(parents) do
@@ -457,10 +495,14 @@ function guide:DrawMap(x, y, w, h)
 			art:Draw(node.id, p.x, p.y, r, (selected or done) and 3 or outline and 2 or 1, outline)
 			-- The full-tree overview may have only a few pixels per node.
 			-- Keep the art visible and reveal numbers as soon as they fit.
-			if r >= 10 or hover == i then
-				local size = min(18, max(14, floor(r * 0.8)))
+			if map.showNumbers or selected or hover == i then
+				local size = min(18, max(15, floor(r * 0.8)))
 				local bx, by = p.x + floor(r * 0.7), p.y + floor(r * 0.68)
 				local bw, bh = floor(size * (i < 10 and 0.86 or 1.34)), size + 3
+				if p.x >= 0 and p.x < w and p.y >= 0 and p.y < h then
+					if bx + bw / 2 >= w then bx = p.x - floor(r * 0.7) end
+					if by + bh / 2 >= h then by = p.y - floor(r * 0.68) end
+				end
 				rect(bx - floor(bw / 2), by - floor(bh / 2), bw, bh, selected and gold or done and darkMint or panel)
 				label(bx, by - size / 2, size, tostring(i), selected and bg or done and mint or white, true)
 			end
@@ -474,14 +516,28 @@ function guide:DrawMap(x, y, w, h)
 		if node.option and r >= 12 then
 			rect(p.x + floor(r * 0.65), p.y - floor(r * 0.85), 5, 5, gold)
 		end
+		-- Unique maps reuse a single icon. Label the two rows outwards so
+		-- the names never cross the other row or obscure the numbers.
+		if route.free and p.x >= 0 and p.x < w and p.y >= 0 and p.y < h then
+			local pitch = map.routeSpacing * map.scale
+			if pitch >= 76 or selected or hover == i then
+				local size = pitch >= 90 and 15 or 12
+				local half = locale.WidthRaw(size, "VAR", node.gate) / 2 + 2
+				local cx = min(w - half, max(half, p.x))
+				local cy = node.y == map.top and p.y - r - size - 6 or p.y + r + 7
+				if cy >= 0 and cy + size < h then
+					label(cx, cy, size, node.gate, selected and gold or done and mint or white, true)
+				end
+			end
+		end
 	end
 	for i = 0, #route.nodes do
 		if i ~= step then drawPoint(i) end
 	end
 	drawPoint(step)
 	SetViewport()
-	local hint = hover and ("第 " .. hover .. " 点   " .. route.nodes[hover].name)
-		or landmark or (radius < 10 and "点击节点放大查看点号" or w >= 375 and "滚轮缩放   拖动平移   金色当前   绿色已点   蓝色本阶段" or "滚轮缩放   拖动平移")
+	local hint = hover and (route.free and route.nodes[hover].gate .. "   " .. route.nodes[hover].name or "第 " .. hover .. " 点   " .. route.nodes[hover].name)
+		or landmark or (not map.showNumbers and "点击节点放大查看点号" or w >= 375 and "滚轮缩放   拖动平移   金色当前   绿色已点   蓝色本阶段" or "滚轮缩放   拖动平移")
 	local size = min(14, floor(14 * (w - 6) / max(1, locale.WidthRaw(14, "VAR", hint))))
 	label(x + w / 2, y + h + 6, size, hint, hover and gold or muted, true)
 end
@@ -527,18 +583,19 @@ local function describe(route, page, width)
 		paragraph(i .. " / " .. #route.nodes .. "    " .. n.name, 21, gold, 1)
 		paragraph(n.english, 15, muted)
 		if hasArt(route) then indent, height = 0, max(72, height) end
-		paragraph((route.free and "免费解锁  /  " or "从" .. links .. "接入  /  ") .. (route.done[i] and "已标记" or connected(route, i) and "前置已连通" or "前置未标记"), 15, muted, 3)
+		local status = route.done[i] and "已标记" or route.free and "未标记" or connected(route, i) and "前置已连通" or "前置未标记"
+		paragraph((route.free and "独立解锁  /  " or "从" .. links .. "接入  /  ") .. status, 15, muted, 3)
 		if n.gate then paragraph("解锁条件    " .. n.gate, 16, gold, 7) end
 		if n.option then
 			paragraph("建议选第 " .. n.option .. " 项    " .. n.choice, 17, gold)
 		end
 		section("节点效果", n.effect)
-		section("阶段 " .. stageIndex .. "    " .. first .. "-" .. stage.last .. " 点    " .. stage.title, stage.why)
-		section("点数来源", route.earn)
+		section(route.free and stage.title or "阶段 " .. stageIndex .. "    " .. first .. "-" .. stage.last .. " 点    " .. stage.title, stage.why)
+		section(route.free and "解锁方式" or "点数来源", route.earn)
 		paragraph(route.free and "五个地点互相独立，不消耗异界核心点数。" or route.slot and "带编号的是推荐路线，暗色小图标为备选。槽位本身不花点，其他孕囊不能借用本槽点数。裂隙石槽只孕育，不加点。" or "按游戏内任务进度确认解锁。遇到未解锁节点，可先选其他连通支路。编号是建议顺序，选项以效果为准。", 14, muted)
 	else
 		paragraph(route.name .. "    " .. route.goal, 19, gold)
-		section("去哪里拿点数", route.earn)
+		section(route.free and "解锁方式" or "去哪里拿点数", route.earn)
 		for _, item in ipairs(route.tips) do section(item[1], item[2]) end
 		paragraph(route.slot and "每次换路线先用相同数量和等级的赠礼做对照。" or "用相同图阶和投入各跑一批。点击收益试算，按实际售出的数量比较单位时间净收益。", 15, muted)
 	end
@@ -626,7 +683,11 @@ function guide:Draw(view, events)
 	local help = route.slot and wide and "起源之树   /   各槽单独计点   /   裂隙石槽无天赋" or wide and "构筑共用   /   手动记录   /   不占角色点数" or "构筑共用"
 	if w >= 505 then label(x + 139, y + 5, 14, help, muted) end
 	if button(x + w - 292, y, 90, 25, "查找节点") then self:Search() end
-	if button(x + w - 197, y, 106, 25, "标到第 " .. route.step .. " 点", false, 14) then self:Batch(false) end
+	if route.free then
+		label(x + w - 144, y + 5, 14, "已标记 " .. route.count .. " / " .. #route.nodes, mint, true)
+	elseif button(x + w - 197, y, 106, 25, "标到第 " .. route.step .. " 点", false, 14) then
+		self:Batch(false)
+	end
 	if button(x + w - 86, y, 86, 25, "清空本树", false, 14) then self:Batch(true) end
 
 	local twoRows = w < 1130
@@ -655,7 +716,7 @@ function guide:Draw(view, events)
 	local size = (w + 4) / #route.stages
 	local start = 1
 	for j, part in ipairs(route.stages) do
-		local text = start .. "-" .. part.last .. (size >= 78 and " 点" or "")
+		local text = route.free and "独立解锁   /   不消耗核心点数" or start .. "-" .. part.last .. (size >= 78 and " 点" or "")
 		if button(x + floor((j - 1) * size), y + 85, floor(size) - 4, 25, text, part == stage, wide and 15 or 13) then
 			self:Select(route, start)
 		end
@@ -673,7 +734,8 @@ function guide:Draw(view, events)
 	local zoomW = compact and 0 or 64
 	local toolW = floor((leftW - 24 - zoomW) / 4)
 	local font = compact and 12 or 14
-	if button(x + 6, top + 6, toolW, 26, "全图", map.scale == map.fit, font) then
+	local full = map.scale == map.fit and (not map.cx or (map.cx == (map.left + map.right) / 2 and map.cy == (map.top + map.bottom) / 2))
+	if button(x + 6, top + 6, toolW, 26, "全图", full, font) then
 		map.cx, map.scale = nil, map.fit
 	end
 	if button(x + 10 + toolW, top + 6, toolW, 26, "定位", false, font) then
@@ -681,13 +743,10 @@ function guide:Draw(view, events)
 	end
 	if not compact then
 		local zx = x + 14 + 2 * toolW
-		if button(zx, top + 6, 28, 26, "-", false, 18) then
-			map.scale = max(map.fit, map.scale / 1.25)
-			if map.scale == map.fit then map.cx = nil end
-		end
-		if button(zx + 32, top + 6, 28, 26, "+", false, 18) then map.scale = min(map.limit, map.scale * 1.25) end
+		if button(zx, top + 6, 28, 26, "-", false, 18) then zoomButton(map, 1 / 1.25) end
+		if button(zx + 32, top + 6, 28, 26, "+", false, 18) then zoomButton(map, 1.25) end
 	end
-	if button(x + 14 + 2 * toolW + zoomW, top + 6, toolW, 26, "找未点", false, font) then self:FindNext(1) end
+	if button(x + 14 + 2 * toolW + zoomW, top + 6, toolW, 26, route.free and "未标记" or "找未点", false, font) then self:FindNext(1) end
 	local source = hasArt(route) and (compact and "网页" or "PoE2DB") or art.pending or (compact and "原图" or "下载原图")
 	if button(x + 18 + 3 * toolW + zoomW, top + 6, toolW, 26, source, false, font) then
 		if hasArt(route) then
@@ -697,9 +756,9 @@ function guide:Draw(view, events)
 		end
 	end
 	self:DrawMap(x + 5, top + 38, mapWidth, mapHeight)
-	if button(x + 6, bottom - 33, mapW, 27, "上一点") then self:Select(route, route.step - 1) end
+	if button(x + 6, bottom - 33, mapW, 27, route.free and "上一张" or "上一点") then self:Select(route, route.step - 1) end
 	label(x + leftW / 2, bottom - 27, 15, route.step .. " / " .. #route.nodes, gold, true)
-	if button(x + 14 + 2 * mapW, bottom - 33, mapW, 27, "下一点") then self:Select(route, route.step + 1) end
+	if button(x + 14 + 2 * mapW, bottom - 33, mapW, 27, route.free and "下一张" or "下一点") then self:Select(route, route.step + 1) end
 
 	rect(right, top, rightW, bottom - top, panel)
 	local actionW = (rightW - 20) / 3
@@ -714,17 +773,18 @@ function guide:Draw(view, events)
 	end
 	self:DrawText(right + 14, top + 46, rightW - 22, bottom - top - 116)
 	rect(right + 8, bottom - 65, rightW - 16, 2, border)
-	local hint = self.notice or (self.page == 1 and "仅记录游戏中已点的节点" or "试算只保留到本次退出")
+	local hint = self.notice or (self.page == 1 and (route.free and "仅记录游戏中已解锁的地图" or "仅记录游戏中已点的节点") or "试算只保留到本次退出")
 	if not self.notice and self.text.height > bottom - top - 116 then
 		hint = rightW < 280 and "手动记录   /   滚轮阅读" or hint .. "  /  滚轮阅读"
 	end
 	label(right + rightW / 2, bottom - 59, rightW < 340 and 12 or 14, hint, self.notice and gold or muted, true)
 	if self.page == 1 then
 		local done = route.done[route.step]
-		if button(right + 7, bottom - 36, rightW - 14, 29, done and "撤回本点" or "标记已点并继续", true, 16) then
+		local text = done and "撤回标记" or route.free and "标记已解锁并继续" or "标记已点并继续"
+		if button(right + 7, bottom - 36, rightW - 14, 29, text, true, 16) then
 			self:Toggle()
 		end
-	elseif button(right + 7, bottom - 36, rightW - 14, 29, "返回第 " .. route.step .. " 点", true, 16) then
+	elseif button(right + 7, bottom - 36, rightW - 14, 29, "返回第 " .. route.step .. (route.free and " 张" or " 点"), true, 16) then
 		self:Select(route, route.step)
 	end
 	SetDrawColor(1, 1, 1)
