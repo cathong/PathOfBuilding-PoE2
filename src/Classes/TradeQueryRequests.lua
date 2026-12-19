@@ -516,31 +516,54 @@ function TradeQueryRequestsClass:SearchWithURL(url, callback)
 	end)
 end
 
---- Fetches the list of all available leagues using trade2 league API
----@param realm string
----@param callback fun(query:table, errMsg:string)
-function TradeQueryRequestsClass:FetchLeagues(realm, callback)
-	local header = "Authorization: Bearer ".. (main.api.authToken or "")
-	launch:DownloadPage(
-			self.hostName .. "api/trade2/data/leagues",
-			function(response, errMsg)
-				if errMsg then
-					return callback({"Standard", "Hardcore"}, errMsg)
+-- Only GGG's API accepts the PoB OAuth token. Tencent searches run in the browser.
+local cnHost = "https://poe.game.qq.com/"
+local locale = require("Modules.Localization")
+
+function TradeQueryRequestsClass:MarketNames()
+	return { locale.Text("Global market"), locale.Text("China market") }
+end
+
+function TradeQueryRequestsClass:SearchRoot(china)
+	return (china and cnHost or self.hostName) .. "trade2/search"
+end
+
+function TradeQueryRequestsClass:BrowserURL(china, league, query)
+	if china then
+		-- Keep English parser keys and the original query intact.
+		query = copyTable(query, true)
+		query.name = locale.Term("uniques", query.name, true)
+		query.type = locale.Term("items", query.type, true)
+	end
+	local token = tradeHelpers.B64GzipEncode(dkjson.encode(query))
+	if token then
+		return self:buildUrl(self:SearchRoot(china), "poe2", league, token)
+	end
+end
+
+--- Fetch trade leagues. Use the public Tencent catalogue without any account headers.
+function TradeQueryRequestsClass:FetchLeagues(realm, callback, china)
+	local host = china and cnHost or self.hostName
+	local params = {}
+	if not china and main.api.authToken then
+		params.header = "Authorization: Bearer " .. main.api.authToken
+	end
+	launch:DownloadPage(host .. "api/trade2/data/leagues", function(response, errMsg)
+		local data = response and response.body and dkjson.decode(response.body)
+		local leagues = {}
+		if not errMsg and type(data) == "table" and type(data.result) == "table" then
+			for _, value in ipairs(data.result) do
+				if value.realm == realm and type(value.id) == "string" and value.id ~= "" then
+					table.insert(leagues, value.id)
 				end
-				local json_data = dkjson.decode(response.body)
-				if not json_data or json_data.error then
-					errMsg = json_data and json_data.error or "Failed to parse trade leagues JSON"
-				end
-				local leagues = {}
-				for _, value in pairs(json_data.result) do
-					if value.realm == realm then
-						table.insert(leagues, value.id)
-					end
-				end
-				callback(leagues, errMsg)
-			end,
-			{header = header}
-	)
+			end
+		end
+		if #leagues == 0 then
+			return callback(china and { "永久", "永久（专家）" } or { "Standard", "Hardcore" },
+				errMsg or "No trade leagues available")
+		end
+		callback(leagues)
+	end, params)
 end
 
 --- Build search and trade URLs with proper encoding

@@ -7,7 +7,6 @@
 
 local dkjson = require "dkjson"
 local itemSlotHelper = LoadModule("Modules/ItemSlotHelper")
-local tradeHelpers = require("Classes.TradeHelpers")
 
 local get_time = os.time
 local t_insert = table.insert
@@ -49,13 +48,8 @@ function TradeQueryClass:TradeQuery(itemsTab)
 	self.pbCurrencyConversion = {}
 	self.pbRealm = ""
 	self.pbRealmIndex = 1
-	self.pbLeagueIndex = 1
-	-- table holding all realm/league pairs. (allLeagues[realm] = [league.id,...])
-	self.allLeagues = {}
-	-- realm id-text table to pair realm name with API parameter
-	self.realmIds = {
-		["PoE 2"]   = "poe2",
-	}
+	self.marketLeagues = {}
+	self.tradeRevision = 0
 	--- @type integer?
 	self.backoffFinish = nil
 	-- last query for each row
@@ -295,6 +289,7 @@ function TradeQueryClass:PriceItem()
 	self.controls.setSelect = new("DropDownControl"):DropDownControl({ "TOPLEFT", nil, "TOPLEFT" }, { pane_margins_horizontal, pane_margins_vertical, 188, row_height }, newItemList, function(index, value)
 		self.itemsTab:SetActiveItemSet(self.itemsTab.itemSetOrderList[index])
 		self.itemsTab:AddUndoState()
+		if self.pbLeague then self:ResetMarketRows() end
 	end)
 	self.controls.setSelect.enableDroppedWidth = true
 	self.controls.setSelect.enabled = function()
@@ -318,7 +313,7 @@ function TradeQueryClass:PriceItem()
 		end
 	end
 
-	if main.api.authToken then
+	if main.api.authToken and self.pbRealmIndex ~= 2 then
 		main.api:ValidateAuth(function(valid, _updateSettings)
 			if valid then
 				return
@@ -455,61 +450,23 @@ Highest Weight - Displays the order retrieved from trade]]
 	self.controls.itemSortSelection:SetSel(self.pbItemSortSelectionIndex, true)
 	self.controls.itemSortSelectionLabel = new("LabelControl"):LabelControl({ "TOPRIGHT", self.controls.itemSortSelection, "TOPLEFT" }, { -4, 0, 56, 16 }, "^7Sort By:")
 
-	-- Realm selection
+	-- Both markets use the poe2 realm, but league names and sessions are separate.
 	self.controls.realmLabel = new("LabelControl"):LabelControl({ "LEFT", self.controls.setSelect, "RIGHT" }, { 18, 0, 20, row_height - 4 }, "^7Realm:")
-	self.controls.realm = new("DropDownControl"):DropDownControl({ "LEFT", self.controls.realmLabel, "RIGHT" }, { 6, 0, 150, row_height }, self.realmDropList, function(index, value)
-		self.pbRealmIndex = index
-		if self.pbRealm ~= self.realmIds[value] then
-			self.pbRealm = self.realmIds[value]
-			self:PullCXData()
-		end
-		local function setLeagueDropList()
-			self.itemsTab.leagueDropList = copyTable(self.allLeagues[self.pbRealm])
-			self.controls.league:SetList(self.itemsTab.leagueDropList)
-			-- invalidate selIndex to trigger select function call in the SetSel
-			self.controls.league.selIndex = nil
-			self.controls.league:SetSel(self.pbLeagueIndex)
-		end
-		if self.allLeagues[self.pbRealm] then
-			setLeagueDropList()
-		else
-			self.tradeQueryRequests:FetchLeagues(self.pbRealm, function(leagues, errMsg)
-				if errMsg then
-					self:SetNotice(self.controls.pbNotice, "Error while fetching league list: "..errMsg)
-					return
-				end
-				local sorted_leagues = { }
-				for _, league in ipairs(leagues) do
-					if league ~= "Standard" and league ~= "Hardcore" then
-						t_insert(sorted_leagues, league)
-					end
-				end
-				t_insert(sorted_leagues, "Standard")
-				t_insert(sorted_leagues, "Hardcore")
-				self.allLeagues[self.pbRealm] = sorted_leagues
-				setLeagueDropList()
-			end)
-		end
+	self.controls.realm = new("DropDownControl"):DropDownControl({ "LEFT", self.controls.realmLabel, "RIGHT" }, { 6, 0, 150, row_height }, self.tradeQueryRequests:MarketNames(), function(index)
+		self:UpdateRealms(index)
 	end)
-	self.controls.realm:SetSel(self.pbRealmIndex)
-	self.controls.realm.enabled = function()
-		return #self.controls.realm.list > 1
-	end
-
-	-- League selection
+	self.controls.realm:SetSel(self.pbRealmIndex, true)
 	self.controls.leagueLabel = new("LabelControl"):LabelControl({ "TOPRIGHT", self.controls.realmLabel, "TOPRIGHT" }, { 0, row_height + row_vertical_padding, 20, row_height - 4 }, "^7League:")
-	self.controls.league = new("DropDownControl"):DropDownControl({ "LEFT", self.controls.leagueLabel, "RIGHT" }, { 6, 0, 150, row_height }, self.itemsTab.leagueDropList, function(index, value)
-		self.pbLeagueIndex = index
+	self.controls.league = new("DropDownControl"):DropDownControl({ "LEFT", self.controls.leagueLabel, "RIGHT" }, { 6, 0, 150, row_height }, {"Loading..."}, function(_, value)
 		self.pbLeague = value
+		self.marketLeagues[self.pbRealmIndex] = value
+		self:ResetMarketRows()
 	end)
-	self.controls.league:SetSel(self.pbLeagueIndex)
+	self.controls.league.enableDroppedWidth = true
 	self.controls.league.enabled = function()
 		return #self.controls.league.list > 1
 	end
-
-	if self.pbRealm == "" then
-		self:UpdateRealms()
-	end
+	self.controls.poesessidButton.enabled = function() return self.pbRealmIndex ~= 2 end
 
 	local activeJewelSockets = {
 		["Weapon 1"] = { }, ["Weapon 2"] = { }, ["Weapon 1 Swap"] = { }, ["Weapon 2 Swap"] = { }, ["Weapon 1 Set 3"] = { }, ["Weapon 2 Set 3"] = { }, ["Helmet"] = { },
@@ -691,7 +648,7 @@ Highest Weight - Displays the order retrieved from trade]]
 			end
 		end
 	end
-	self:PullCXData()
+	self:UpdateRealms(self.pbRealmIndex)
 	main:OpenPopup(pane_width, self.pane_height, "Trader", self.controls, nil, nil, "close", (scrollBarShown and scrollBarFunc or nil))
 end
 
@@ -1104,7 +1061,6 @@ end
 function TradeQueryClass:PriceItemRowDisplay(row_idx, top_pane_alignment_ref, row_vertical_padding, row_height)
 	local controls = self.controls
 	local slotTbl = self.slotTables[row_idx]
-	local activeSlotRef = slotTbl.nodeId and self.itemsTab.activeItemSet[slotTbl.nodeId] or self.itemsTab.activeItemSet[slotTbl.slotName]
 	local nodeId = slotTbl.nodeId or slotTbl.selectedJewelNodeId
 	local activeSlot = nodeId and self.itemsTab.sockets[nodeId] or
 						slotTbl.slotName and (self.itemsTab.slots[slotTbl.slotName] or
@@ -1118,17 +1074,27 @@ function TradeQueryClass:PriceItemRowDisplay(row_idx, top_pane_alignment_ref, ro
 	controls["name" .. row_idx] = new("LabelControl"):LabelControl(top_pane_alignment_ref, { 0, row_idx * (row_height + row_vertical_padding), 135, row_height - 4 }, nameColor .. slotTbl.slotName)
 	controls["bestButton" .. row_idx] = new("ButtonControl"):ButtonControl({ "LEFT", controls["name" .. row_idx], "LEFT" }, { 135 + 8, 0, 80, row_height }, "Find best", function()
 		---@param query table A table of filters
+		local revision = self.tradeRevision
 		local function requestQueryHandler(context, query, errMsg)
+			if revision ~= self.tradeRevision then return end
 			if errMsg then
 				self:SetNotice(context.controls.pbNotice, colorCodes.NEGATIVE .. errMsg)
 				return
 			else
 				self:SetNotice(context.controls.pbNotice, "")
 			end
-			if main.api.authToken == nil then
-				local url = self.tradeQueryRequests:buildUrl(self.hostName .. "trade2/search", self.pbRealm, self.pbLeague)
-				url = url .. "/" .. tradeHelpers.B64GzipEncode(dkjson.encode(query))
+			local china = self.pbRealmIndex == 2
+			if china or not main.api.authToken then
+				local url = self.tradeQueryRequests:BrowserURL(china, self.pbLeague, query)
+				if not url then
+					self:SetNotice(controls.pbNotice, "Failed to encode trade search")
+					return
+				end
 				controls["uri"..context.row_idx]:SetText(url, true)
+				if china then
+					Copy(url)
+					OpenURL(url)
+				end
 				return
 			end
 			context.controls["priceButton"..context.row_idx].label = "Searching..."
@@ -1141,6 +1107,7 @@ function TradeQueryClass:PriceItemRowDisplay(row_idx, top_pane_alignment_ref, ro
 			self.lastQueries[row_idx] = query
 			self.tradeQueryRequests:SearchWithQueryWeightAdjusted(self.pbRealm, self.pbLeague, query,
 				function(items, errMsg)
+					if revision ~= self.tradeRevision then return end
 					if errMsg then
 						self:SetNotice(context.controls.pbNotice, colorCodes.NEGATIVE .. errMsg)
 						context.controls["priceButton"..context.row_idx].label =  "Price Item"
@@ -1196,6 +1163,7 @@ function TradeQueryClass:PriceItemRowDisplay(row_idx, top_pane_alignment_ref, ro
 				end,
 				{
 					callbackQueryId = function(queryId)
+						if revision ~= self.tradeRevision then return end
 						local url = self.tradeQueryRequests:buildUrl(self.hostName .. "trade2/search", self.pbRealm, self.pbLeague, queryId)
 						controls["uri"..context.row_idx]:SetText(url, true)
 					end
@@ -1226,38 +1194,34 @@ you can add them, copy the link here, and press "Price Item" to evaluate the ite
 		local viewerX = x - boxSize / 2 + buttonWidth / 2
 		itemSlotHelper.DrawViewer(self.itemsTab, nodeId, viewerX, viewerY, boxSize, boxSize)
 	end
-	local pbURL
 	controls["uri" .. row_idx] = new("EditControl"):EditControl({ "TOPLEFT", controls["bestButton" .. row_idx], "TOPRIGHT" }, { 8, 0, 514, row_height }, nil, nil, "^%C\t\n", nil, function(buf)
-		local subpath = buf:match(self.hostName .. "trade2/search/(.+)$") or ""
-		local paths = {}
-		for path in subpath:gmatch("[^/]+") do
-			table.insert(paths, path)
-		end
-		controls["uri"..row_idx].validURL = #paths == 2 or #paths == 3
-		if controls["uri"..row_idx].validURL then
-			pbURL = buf
-		elseif buf == "" then
-			pbURL = ""
-		end
-		if not activeSlotRef and slotTbl.nodeId then
-			self.itemsTab.activeItemSet[slotTbl.nodeId] = { pbURL = "" }
-			activeSlotRef = self.itemsTab.activeItemSet[slotTbl.nodeId]
-		end
+		local china = self.pbRealmIndex == 2
+		local root = self.tradeQueryRequests:SearchRoot(china) .. "/"
+		local path = buf:sub(1, #root) == root and buf:sub(#root + 1) or ""
+		local valid = path:match("^poe2/[^/%s]+/[%w_%-=]+$") or (not china and path:match("^[^/%s]+/[%w_%-=]+$"))
+		controls["uri"..row_idx].validURL = not not valid
 	end, nil)
 	controls["uri"..row_idx]:SetPlaceholder("Paste trade URL here...")
-	if pbURL and pbURL ~= "" then
-		controls["uri"..row_idx]:SetText(pbURL, true)
-	end
 	controls["uri"..row_idx].tooltipFunc = function(tooltip)
 		tooltip:Clear()
-		if controls["uri"..row_idx].buf:find('^'..self.hostName..'trade2/search/') ~= nil then
+		if controls["uri"..row_idx].validURL then
 			tooltip:AddLine(16, "Control + click to open in web-browser")
 		end
 	end
 	controls["priceButton" .. row_idx] = new("ButtonControl"):ButtonControl({ "TOPLEFT", controls["uri" .. row_idx], "TOPRIGHT" }, { 8, 0, 100, row_height }, "Price Item",
 		function()
+			local field = controls["uri"..row_idx]
+			if self.pbRealmIndex == 2 then
+				if field.validURL then
+					Copy(field.buf)
+					OpenURL(field.buf)
+				end
+				return
+			end
+			local revision = self.tradeRevision
 			controls["priceButton"..row_idx].label = "Searching..."
-			self.tradeQueryRequests:SearchWithURL(controls["uri"..row_idx].buf, function(items, errMsg, query)
+			self.tradeQueryRequests:SearchWithURL(field.buf, function(items, errMsg, query)
+				if revision ~= self.tradeRevision then return end
 				if errMsg then
 					self:SetNotice(controls.pbNotice, "Error: " .. errMsg)
 				else
@@ -1272,7 +1236,7 @@ you can add them, copy the link here, and press "Price Item" to evaluate the ite
 			end)
 		end)
 	controls["priceButton"..row_idx].enabled = function()
-		local isAuthorized = main.api.authToken ~= nil
+		local isAuthorized = self.pbRealmIndex == 2 or main.api.authToken ~= nil
 		local validURL = controls["uri"..row_idx].validURL
 		local isSearching = controls["priceButton"..row_idx].label == "Searching..."
 		local selectedJewelSlot = slotTbl.selectedJewelNodeId and self.itemsTab.sockets[slotTbl.selectedJewelNodeId]
@@ -1281,7 +1245,9 @@ you can add them, copy the link here, and press "Price Item" to evaluate the ite
 	end
 	controls["priceButton"..row_idx].tooltipFunc = function(tooltip)
 		tooltip:Clear()
-		if not main.api.authToken then
+		if self.pbRealmIndex == 2 then
+			tooltip:AddLine(16, "Open the Tencent market in your browser")
+		elseif not main.api.authToken then
 			tooltip:AddLine(16, "You must log in to use the search feature")
 		elseif not controls["uri"..row_idx].validURL then
 			tooltip:AddLine(16, "Enter a valid trade URL")
@@ -1401,10 +1367,8 @@ you can add them, copy the link here, and press "Price Item" to evaluate the ite
 				exactQuery.query.filters.trade_filters.filters = exactQuery.query.filters.trade_filters.filters or { }
 				exactQuery.query.filters.trade_filters.filters.account = { input = itemResult.trader }
 
-				local exactQueryStr = dkjson.encode(exactQuery.query)
-
-				local encodedUrl = s_format("https://www.pathofexile.com/trade2/search/%s/%s", self.pbLeague, tradeHelpers.B64GzipEncode(exactQueryStr))
-
+				local encodedUrl = self.tradeQueryRequests:BrowserURL(false, self.pbLeague, exactQuery.query)
+				if not encodedUrl then return end
 				Copy(encodedUrl)
 				OpenURL(encodedUrl)
 			end
@@ -1459,38 +1423,51 @@ function TradeQueryClass:GetTotalPriceString()
 	return text
 end
 
--- Method to update realms and leagues
-function TradeQueryClass:UpdateRealms()
-	local function setRealmDropList()
-		self.realmDropList = {}
-		for realm, _ in pairs(self.realmIds) do
-			t_insert(self.realmDropList, realm)
+-- Invalidate callbacks and restore only matching equipment searches from the active build.
+function TradeQueryClass:ResetMarketRows()
+	self.tradeRevision = self.tradeRevision + 1
+	local china = self.pbRealmIndex == 2
+	local prefix = self.pbLeague and self.tradeQueryRequests:buildUrl(self.tradeQueryRequests:SearchRoot(china), "poe2", self.pbLeague) .. "/"
+	for i, slot in ipairs(self.slotTables) do
+		local field = self.controls["uri"..i]
+		if field then
+			if self.resultTbl[i] then self:ResetResultRow(i) end
+			self.lastQueries[i] = nil
+			self.controls["priceButton"..i].label = china and "Open in browser" or "Price Item"
+			local ref = self.itemsTab.activeItemSet[slot.nodeId or slot.slotName]
+			local saved = ref and ref.pbURL or ""
+			field:SetText(prefix and saved:sub(1,#prefix) == prefix and saved or "", true)
 		end
-		self.controls.realm:SetList(self.realmDropList)
-		-- invalidate selIndex to trigger select function call in the SetSel
-		-- DropDownControl doesn't check if the inner list has changed so selecting the first item doesn't count as an update after list refresh
-		self.controls.realm.selIndex = nil
-		self.controls.realm:SetSel(self.pbRealmIndex)
 	end
+end
 
-	-- use trade leagues api to get trade leagues including private leagues is valid.
-	for _, realmId in pairs (self.realmIds) do
-		self.tradeQueryRequests:FetchLeagues(realmId, function(leagues, errMsg)
-			if errMsg then
-				self:SetNotice(self.controls.pbNotice, "Using Fallback Error while fetching league list: "..errMsg)
-			end
-			self.allLeagues = {}
-			for _, league in ipairs(leagues) do
-				if not self.allLeagues[realmId] then self.allLeagues[realmId] = {} end
-				t_insert(self.allLeagues[realmId], league)
-			end
-			setRealmDropList()
-
-		end)
-	end
-
+function TradeQueryClass:UpdateRealms(index)
+	local china = index == 2
+	self.pbRealmIndex = index
+	self.pbRealm = "poe2"
+	self.pbLeague = nil
+	self.controls.league:SetList({"Loading..."})
+	self.controls.league.selIndex = 1
+	self:ResetMarketRows()
+	local revision = self.tradeRevision
+	self.tradeQueryRequests:FetchLeagues("poe2", function(leagues, errMsg)
+		if revision ~= self.tradeRevision then return end
+		self:SetNotice(self.controls.pbNotice, errMsg and ("League list unavailable: " .. errMsg) or "")
+		local selected = 1
+		for i, name in ipairs(leagues) do
+			if name == self.marketLeagues[index] then selected = i end
+		end
+		self.itemsTab.leagueDropList = leagues
+		self.controls.league:SetList(leagues)
+		self.controls.league.selIndex = nil
+		self.controls.league:SetSel(selected)
+	end, china)
+	if china then return end
+	self:PullCXData()
+	if not main.api.authToken then return end
 	-- perform a generic search to make sure the authorization is valid.
 	self.tradeQueryRequests:PerformSearch("poe2", "Standard", [[{"query":{"status":{"option":"online"},"stats":[{"type":"and","filters":[]}]},"sort":{"price":"asc"}}]], function(response, errMsg)
+		if self.pbRealmIndex == 2 then return end
 		if errMsg then
 			-- a 403 here likely means that the user has an outdated scope
 			if errMsg == "Response code: 403" then

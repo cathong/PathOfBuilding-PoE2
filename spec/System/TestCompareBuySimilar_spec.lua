@@ -128,6 +128,7 @@ Implicits: 1
 			searchEnv.OpenURL = originalOpenURL
 			bs.lastRealmIdx = nil
 			bs.lastLeagueIdx = nil
+			bs.lastChinaLeague = nil
 			bs.lastListedIndex = nil
 			main:ClosePopup()
 		end)
@@ -167,6 +168,12 @@ Implicits: 1
 			controls.search.onClick()
 			assert.not_equal(initialUrl, copiedUrl)
 			assert.is_truthy(copiedUrl:find("/Standard/", 1, true))
+			controls.realmDrop:SetSel(2)
+			controls.search.onClick()
+			assert.is_truthy(copiedUrl:find("https://poe.game.qq.com/trade2/search/poe2/Test%20League/", 1, true))
+			controls.realmDrop:SetSel(1)
+			controls.search.onClick()
+			assert.is_truthy(copiedUrl:find("https://www.pathofexile.com/trade2/search/poe2/Standard/", 1, true))
 
 			-- disabled for now due to headless wrapper lacking zlib bindings
 			-- local standardUrl = copiedUrl

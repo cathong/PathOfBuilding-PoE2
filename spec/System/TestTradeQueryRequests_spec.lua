@@ -33,6 +33,28 @@ describe("TradeQueryRequests", function()
 		return false, nil, nil
 	end
 
+	describe("FetchLeagues", function()
+		it("only sends the OAuth header to the international league catalogue", function()
+			local download, api = launch.DownloadPage, main.api
+			local calls = {}
+			main.api = { authToken = "example" }
+			launch.DownloadPage = function(_, url, callback, params)
+				table.insert(calls, { url, params.header })
+				callback({ body = '{"result":[{"realm":"poe2","id":"Example"}]}' })
+			end
+			local function receive(leagues)
+				calls[#calls][3] = leagues[1]
+			end
+			requests:FetchLeagues("poe2", receive, true)
+			requests:FetchLeagues("poe2", receive, false)
+			launch.DownloadPage, main.api = download, api
+			assert.same({
+				{ "https://poe.game.qq.com/api/trade2/data/leagues", nil, "Example" },
+				{ "https://www.pathofexile.com/api/trade2/data/leagues", "Authorization: Bearer example", "Example" },
+			}, calls)
+		end)
+	end)
+
 	describe("ProcessQueue", function()
 		-- Pass: No changes to empty queues
 		-- Fail: Alters queues unexpectedly, indicating loop errors, causing phantom requests
@@ -45,12 +67,10 @@ describe("TradeQueryRequests", function()
 		-- Pass: Dequeues and processes valid item
 		-- Fail: Queue unchanged, indicating timing/insertion bug, blocking trade searches
 		it("processes search queue item", function()
-			local orig_launch = launch
-			launch = {
-				DownloadPage = function(url, onComplete, opts)
-					onComplete({ body = "{}", header = "HTTP/1.1 200 OK" }, nil)
-				end
-			}
+			local orig_download = launch.DownloadPage
+			launch.DownloadPage = function(_, url, onComplete)
+				onComplete({ body = "{}", header = "HTTP/1.1 200 OK" }, nil)
+			end
 			table.insert(requests.requestQueue.search, {
 				url = "test",
 				callback = function() end,
@@ -62,7 +82,7 @@ describe("TradeQueryRequests", function()
 			mock_limiter.NextRequestTime = mock_next_time
 			requests:ProcessQueue()
 			assert.are.equal(#requests.requestQueue.search, 0)
-			launch = orig_launch
+			launch.DownloadPage = orig_download
 		end)
 
 		-- Pass: Does not crash on 401, and passes error message
@@ -78,12 +98,11 @@ Server: cloudflare
 WWW-Authenticate: Bearer realm="pathofexile:production", error="invalid_token", error_description="The access token provided is invalid or has expired"
 Cache-Control: no-store
 Strict-Transport-Security: max-age=63115200; includeSubDomains; preload]]
-		local orig_launch = launch
-			launch = {
-				DownloadPage = function(url, onComplete, opts)
-					onComplete({ body = json, header = header }, nil)
-				end
-			}
+			local orig_download, orig_api = launch.DownloadPage, main.api
+			main.api = { ResetDetails = function() end }
+			launch.DownloadPage = function(_, url, onComplete)
+				onComplete({ body = json, header = header }, "Response code: 401")
+			end
 			table.insert(requests.requestQueue.search, {
 				url = "test",
 				callback = function(body, msg)
@@ -98,7 +117,7 @@ Strict-Transport-Security: max-age=63115200; includeSubDomains; preload]]
 			mock_limiter.NextRequestTime = mock_next_time
 			requests:ProcessQueue()
 			assert.are.equal(#requests.requestQueue.search, 0)
-			launch = orig_launch
+			launch.DownloadPage, main.api = orig_download, orig_api
 		end)
 
 		-- Pass: Retries with increasing backoff up to cap, preventing infinite loops

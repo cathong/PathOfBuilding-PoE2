@@ -5,7 +5,6 @@
 --
 local t_insert = table.insert
 local m_floor = math.floor
-local dkjson = require "dkjson"
 local tradeHelpers = LoadModule("Classes/TradeHelpers")
 local tradeStats = tradeHelpers.getTradeStats()
 
@@ -18,14 +17,6 @@ for _, cat in ipairs(tradeStats or {}) do
 end
 
 local M = {}
-
--- Realm display name to API id mapping
-local REALM_API_IDS = {
-	["PC"]   = "pc",
-	["PS4"]  = "sony",
-	["Xbox"] = "xbox",
-	["PoE2"] = "poe2",
-}
 
 -- Listed status display names and their API option values
 local LISTED_STATUS_OPTIONS = {
@@ -42,16 +33,7 @@ end
 
 
 -- Build the trade search URL based on popup selections
-local function buildURL(item, slotName, controls, modEntries, defenceEntries, isUnique)
-	-- Determine realm and league from the popup's dropdowns
-	local realmDisplayValue = controls.realmDrop and controls.realmDrop:GetSelValue() or "PC"
-	local realm = REALM_API_IDS[realmDisplayValue] or "pc"
-	local league = controls.leagueDrop and controls.leagueDrop:GetSelValue()
-	if not league or league == "" or league == "Loading..." then
-		league = "Standard"
-	end
-	local hostName = "https://www.pathofexile.com/"
-
+local function buildQuery(item, slotName, controls, modEntries, defenceEntries, isUnique)
 	-- Determine listed status from dropdown
 	local listedIndex = controls.listedDrop and controls.listedDrop.selIndex or 1
 	local listedApiValue = LISTED_STATUS_OPTIONS[listedIndex] and LISTED_STATUS_OPTIONS[listedIndex].apiValue or "available"
@@ -75,13 +57,18 @@ local function buildURL(item, slotName, controls, modEntries, defenceEntries, is
 		-- only strip a trailing numeric identifier to avoid e.g. including
 		-- timeless jewel ids or other numbers appended to the item name.
 		tradeName = tradeName:gsub("%s+$", "")
-		tradeName = (tradeName:match("^(.-)%s+%d+$") or tradeName)?.:lower()
+		local title = tradeName:match("^(.-)%s+%d+$") or tradeName
+		tradeName = title:lower()
 		-- verify the name since the trade site will error on an invalid name
 		for _, dbUnique in pairs(main.uniqueDB.list) do
 			if tradeName:find(dbUnique.title:lower(), 1, true) then
 				queryTable.name = dbUnique.title
 				break
 			end
+		end
+		-- New uniques can already be present in the game terms before the PoB database.
+		if not queryTable.name and require("Modules.Localization").Term("uniques", title, true) ~= title then
+			queryTable.name = title
 		end
 		queryTable.type = item.baseName
 		-- If item is Foulborn, add the foulborn_item filter
@@ -189,19 +176,7 @@ local function buildURL(item, slotName, controls, modEntries, defenceEntries, is
 		queryTable.filters = queryFilters
 	end
 
-	-- Build URL
-	local queryJson = dkjson.encode(queryTable)
-	local url = hostName .. "trade2/search"
-	if realm and realm ~= "" and realm ~= "pc" then
-		url = url .. "/" .. realm
-	end
-	local encodedLeague = league:gsub("[^%w%-%.%_%~]", function(c)
-		return string.format("%%%02X", string.byte(c))
-	end):gsub(" ", "+")
-	url ..= "/" .. encodedLeague
-	url ..= "/" .. tradeHelpers.B64GzipEncode(queryJson)
-
-	return url
+	return queryTable
 end
 
 ---@param item any
@@ -347,74 +322,72 @@ function M.openPopup(item, slotName, primaryBuild)
 	if not tradeQueryRequests then
 		tradeQueryRequests = new("TradeQueryRequests"):TradeQueryRequests()
 	end
+	local revision = 0
 	local function rebuildUrl()
-		local result = buildURL(item, slotName, controls, modEntries, defenceEntries, isUnique)
-		uri = result
+		local league = controls.leagueDrop:GetSelValue()
+		if not league or league == "Loading..." then
+			uri = ""
+			return
+		end
+		local query = buildQuery(item, slotName, controls, modEntries, defenceEntries, isUnique)
+		uri = tradeQueryRequests:BrowserURL(controls.realmDrop.selIndex == 2, league, query)
 	end
 
-	-- Helper to fetch and populate leagues for a given realm API id
-	local function fetchLeaguesForRealm(realmApiId)
-		local lastIdx = M.lastLeagueIdx
+	local function selectMarket(index)
+		revision = revision + 1
+		local request = revision
+		local china = index == 2
+		M.lastRealmIdx = index
+		uri = ""
 		controls.leagueDrop:SetList({"Loading..."})
 		controls.leagueDrop.selIndex = 1
-		tradeQueryRequests:FetchLeagues(realmApiId, function(leagues, errMsg)
-			if errMsg then
-				controls.leagueDrop:SetList({"Standard"})
-				rebuildUrl()
-				return
-			end
-			local leagueList = {}
-			for _, league in ipairs(leagues) do
-				if league ~= "Standard" and league ~= "Ruthless" and league ~= "Hardcore" and league ~= "Hardcore Ruthless" then
-					if not (league:find("Hardcore") or league:find("Ruthless")) then
-						t_insert(leagueList, 1, league)
-					else
-						t_insert(leagueList, league)
+		tradeQueryRequests:FetchLeagues("poe2", function(leagues, errMsg)
+			if request ~= revision then return end
+			local selected = china and M.lastChinaLeague or nil
+			if not china then
+				local sorted = {}
+				for _, name in ipairs(leagues) do
+					if name ~= "Standard" and name ~= "Hardcore" and name ~= "Ruthless" and name ~= "Hardcore Ruthless" then
+						if name:find("Hardcore") or name:find("Ruthless") then
+							t_insert(sorted, name)
+						else
+							t_insert(sorted, 1, name)
+						end
 					end
 				end
-			end
-			t_insert(leagueList, "Standard")
-			t_insert(leagueList, "Hardcore")
-			t_insert(leagueList, "Ruthless")
-			t_insert(leagueList, "Hardcore Ruthless")
-			controls.leagueDrop:SetList(leagueList)
-			-- default to sc
-			for i,v in ipairs(controls.leagueDrop.list) do
-				if not v:match("^HC") then
-					controls.leagueDrop:SetSel(i)
-					break
+				for _, name in ipairs({"Standard", "Hardcore", "Ruthless", "Hardcore Ruthless"}) do
+					t_insert(sorted, name)
 				end
+				leagues = sorted
 			end
-			if lastIdx then
-				controls.leagueDrop:SetSel(lastIdx)
+			local idx = not china and M.lastLeagueIdx or 1
+			for i, name in ipairs(leagues) do
+				if name == selected then idx = i end
 			end
+			controls.leagueDrop:SetList(leagues)
+			controls.leagueDrop:SetSel(idx, true)
+			controls.leagueDrop.tooltipText = errMsg and ("League list unavailable: " .. errMsg) or nil
 			rebuildUrl()
-		end)
+		end, china)
 	end
 
-	-- Realm dropdown
 	controls.realmLabel = new("LabelControl"):LabelControl({ "TOPLEFT", nil, "TOPLEFT" }, { leftMargin, ctrlY, 0, 16 }, "^7Realm:")
-	controls.realmDrop = new("DropDownControl"):DropDownControl({ "LEFT", controls.realmLabel, "RIGHT" }, { 4, 0, 80, 20 }, { "PoE2" }, function(index, value)
-		local realmApiId = REALM_API_IDS[value] or "poe2"
-		fetchLeaguesForRealm(realmApiId)
-		rebuildUrl()
-		M.lastRealmIdx = index
-	end)
-	if M.lastRealmIdx then
-		controls.realmDrop:SetSel(M.lastRealmIdx, true)
-	end
-	controls.realmDrop.disabled = true
-
-	-- League dropdown
+	controls.realmDrop = new("DropDownControl"):DropDownControl({ "LEFT", controls.realmLabel, "RIGHT" }, { 4, 0, 110, 20 }, tradeQueryRequests:MarketNames(), selectMarket)
+	controls.realmDrop:SetSel(M.lastRealmIdx or 1, true)
 	controls.leagueLabel = new("LabelControl"):LabelControl({ "LEFT", controls.realmDrop, "RIGHT" }, { 12, 0, 0, 16 }, "^7League:")
-	controls.leagueDrop = new("DropDownControl"):DropDownControl({ "LEFT", controls.leagueLabel, "RIGHT" }, { 4, 0, 160, 20 }, { "Loading..." }, function(index, value)
-		M.lastLeagueIdx = index
+	controls.leagueDrop = new("DropDownControl"):DropDownControl({ "LEFT", controls.leagueLabel, "RIGHT" }, { 4, 0, 155, 20 }, { "Loading..." }, function(index, value)
+		if controls.realmDrop.selIndex == 2 then
+			M.lastChinaLeague = value
+		else
+			M.lastLeagueIdx = index
+		end
 		rebuildUrl()
 	end)
-	controls.leagueDrop.enabled = function() return #controls.leagueDrop.list > 0 and controls.leagueDrop.list[1] ~= "Loading..." end
+	controls.leagueDrop.enableDroppedWidth = true
+	controls.leagueDrop.enabled = function() return controls.leagueDrop.list[1] ~= "Loading..." end
 
 	-- Listed status dropdown
-	controls.listedDrop = new("DropDownControl"):DropDownControl({ "TOPRIGHT", nil, "TOPRIGHT" }, { -leftMargin, ctrlY, 242, 20 }, LISTED_STATUS_LABELS, function(index, value)
+	controls.listedDrop = new("DropDownControl"):DropDownControl({ "TOPRIGHT", nil, "TOPRIGHT" }, { -leftMargin, ctrlY, 210, 20 }, LISTED_STATUS_LABELS, function(index, value)
 		M.lastListedIndex = index
 		rebuildUrl()
 	end)
@@ -424,7 +397,7 @@ function M.openPopup(item, slotName, primaryBuild)
 	controls.listedLabel = new("LabelControl"):LabelControl({ "RIGHT", controls.listedDrop, "LEFT" }, { -4, 0, 0, 16 }, "^7Listed:")
 
 	-- Fetch initial leagues for the selected realm
-	fetchLeaguesForRealm(REALM_API_IDS[controls.realmDrop:GetSelValue()] or "poe2")
+	selectMarket(controls.realmDrop.selIndex)
 	ctrlY = ctrlY + rowHeight + 4
 
 
@@ -525,6 +498,8 @@ function M.openPopup(item, slotName, primaryBuild)
 		ctrlY = ctrlY + math.max(rowHeight, fontSize*rows + 8)
 	end
 
+	-- Rebuild after all filter controls exist even with a synchronous league provider.
+	rebuildUrl()
 	-- Search button
 	ctrlY = ctrlY + 8
 	controls.search = new("ButtonControl"):ButtonControl(nil, { 0, ctrlY, 110, 20 }, "Open URL", function()
