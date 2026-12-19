@@ -163,7 +163,7 @@ function guide:Search()
 		for _, route in ipairs(routes) do
 			if not number or route == self.route then
 				for i, node in ipairs(route.nodes) do
-					local body = table.concat({ route.name, node.name, node.english, node.effect, node.choice or "", node.gate or "" }, " ")
+					local body = table.concat({ route.name, route.slot and "起源之树 创生之树 Genesis 孕囊" or "", node.name, node.english, node.effect, node.choice or "", node.gate or "" }, " ")
 					if number == i or (not number and body:lower():find(term, 1, true)) then
 						table.insert(matches, { route = route, step = i, label = route.name .. "   " .. i .. "   " .. node.name })
 					end
@@ -214,6 +214,7 @@ function guide:OpenCalculator()
 	local route = self.route
 	local controls = { }
 	local labels = { "完成图数", "总用时（分钟）", "已售及通货收入", "石板、门票等总成本" }
+	if route.slot then labels[1], labels[4] = "孕育次数", "赠礼等总成本" end
 	for i, label in ipairs(labels) do
 		local y = 64 + (i - 1) * 34
 		controls["label"..i] = new("LabelControl"):LabelControl(nil, { -93, y, 0, 16 }, "^7" .. label)
@@ -231,10 +232,10 @@ function guide:OpenCalculator()
 		local count, minutes = tonumber(controls[1].buf), tonumber(controls[2].buf)
 		local income, cost = tonumber(controls[3].buf), tonumber(controls[4].buf)
 		if not count or count <= 0 or not minutes or minutes <= 0 or not income or not cost then
-			return "^7填写四项后试算，图数和用时须大于零"
+			return "^7填写四项后试算，" .. labels[1] .. "和用时须大于零"
 		end
 		local net = income - cost
-		return ("^xF4C77C净收益 %s  每图 %s  每小时 %s"):format(amount(net), amount(net / count), amount(net * 60 / minutes))
+		return ("^xF4C77C净收益 %s  %s %s  每小时 %s"):format(amount(net), route.slot and "每次" or "每图", amount(net / count), amount(net * 60 / minutes))
 	end)
 	controls.close = new("ButtonControl"):ButtonControl(nil, { 0, 248, 180, 25 }, "保留至退出并关闭", function()
 		route.sample = { }
@@ -282,6 +283,10 @@ local function edge(a, b, color, thickness)
 	DrawImageQuad(nil, a.x + x, a.y + y, b.x + x, b.y + y, b.x - x, b.y - y, a.x - x, a.y - y)
 end
 
+local function hasArt(route)
+	return art.nodes and (not route.slot or art.wombs)
+end
+
 -- A uniform world-to-screen scale keeps the game's angles and distances.
 -- Recalculate the tightest pair only when switching trees or resizing.
 local function layout(route, w, h)
@@ -297,8 +302,20 @@ local function layout(route, w, h)
 			spacing = min(spacing, math.sqrt((node.x - other.x)^2 + (node.y - other.y)^2))
 		end
 	end
+	if route.context then
+		local all = { }
+		for i = 0, #route.nodes do table.insert(all, route.nodes[i]) end
+		for _, node in ipairs(route.context.nodes) do
+			left, right = min(left, node.x), max(right, node.x)
+			top, bottom = min(top, node.y), max(bottom, node.y)
+			for _, other in ipairs(all) do
+				spacing = min(spacing, math.sqrt((node.x - other.x)^2 + (node.y - other.y)^2))
+			end
+			table.insert(all, node)
+		end
+	end
 	local fit = min((w - 16) / (right - left + spacing), (h - 16) / (bottom - top + spacing))
-	return { route = route, w = w, h = h, points = points, spacing = spacing,
+	return { route = route, context = route.context, w = w, h = h, points = points, spacing = spacing,
 		left = left, right = right, top = top, bottom = bottom,
 		fit = fit, scale = max(fit, 60 / spacing), limit = max(fit, 150 / spacing) }
 end
@@ -392,15 +409,41 @@ function guide:DrawMap(x, y, w, h)
 	for _, index in ipairs(route.adjacent[step]) do parents[index] = true end
 	SetViewport(x, y, w, h)
 	rect(0, 0, w, h, bg)
+	local landmark
+	if route.context then
+		local function place(n)
+			n.screen = n.screen or { }
+			n.screen.x = floor(w / 2 + (n.x - map.cx) * map.scale)
+			n.screen.y = floor(h / 2 + (n.y - map.cy) * map.scale)
+			return n.screen
+		end
+		for _, link in ipairs(route.context.edges) do
+			edge(place(link[1]), place(link[2]), "^x293647", 1.5)
+		end
+		local mx, my = GetCursorPos()
+		local size = max(4, floor(radius * 0.68))
+		for _, n in ipairs(route.context.nodes) do
+			local p = place(n)
+			if p.x > -size and p.x < w + size and p.y > -size and p.y < h + size then
+				art:Draw(n.id, p.x, p.y, size, 1)
+				if (mx - x - p.x)^2 + (my - y - p.y)^2 <= size^2 then
+					landmark = "备选    " .. n.name
+				end
+			end
+		end
+	end
 	for i, n in ipairs(route.nodes) do
 		for _, from in ipairs(n.links) do
 			local marked = route.done[i] and (from == 0 or route.done[from])
 			local active = i >= first and i <= stage.last
-			edge(points[i], points[from], marked and mint or active and "^x527FA7" or border, marked and 3 or 2)
+			if not route.free then edge(points[i], points[from], marked and mint or active and "^x527FA7" or border, marked and 3 or 2) end
 		end
 	end
-	for i in pairs(parents) do edge(points[i], points[step], gold, 3) end
+	for i in pairs(parents) do
+		if not route.free then edge(points[i], points[step], gold, 3) end
+	end
 	local function drawPoint(i)
+		if i == 0 and route.free then return end
 		local p = points[i]
 		local selected = step == i
 		local r = selected and max(radius + 2, 10) or radius
@@ -410,7 +453,7 @@ function guide:DrawMap(x, y, w, h)
 		local outline = selected and gold or hover == i and white or done and mint
 			or inStage and "^x81B8E7"
 		local node = route.nodes[i]
-		if i ~= 0 and art.nodes then
+		if i ~= 0 and hasArt(route) then
 			art:Draw(node.id, p.x, p.y, r, (selected or done) and 3 or outline and 2 or 1, outline)
 			-- The full-tree overview may have only a few pixels per node.
 			-- Keep the art visible and reveal numbers as soon as they fit.
@@ -438,7 +481,7 @@ function guide:DrawMap(x, y, w, h)
 	drawPoint(step)
 	SetViewport()
 	local hint = hover and ("第 " .. hover .. " 点   " .. route.nodes[hover].name)
-		or (radius < 10 and "点击节点放大查看点号" or w >= 375 and "滚轮缩放   拖动平移   金色当前   绿色已点   蓝色本阶段" or "滚轮缩放   拖动平移")
+		or landmark or (radius < 10 and "点击节点放大查看点号" or w >= 375 and "滚轮缩放   拖动平移   金色当前   绿色已点   蓝色本阶段" or "滚轮缩放   拖动平移")
 	local size = min(14, floor(14 * (w - 6) / max(1, locale.WidthRaw(14, "VAR", hint))))
 	label(x + w / 2, y + h + 6, size, hint, hover and gold or muted, true)
 end
@@ -480,11 +523,11 @@ local function describe(route, page, width)
 				break
 			end
 		end
-		if art.nodes then indent = 74 end
+		if hasArt(route) then indent = 74 end
 		paragraph(i .. " / " .. #route.nodes .. "    " .. n.name, 21, gold, 1)
 		paragraph(n.english, 15, muted)
-		if art.nodes then indent, height = 0, max(72, height) end
-		paragraph("从" .. links .. "接入  /  " .. (route.done[i] and "已标记" or connected(route, i) and "前置已连通" or "前置未标记"), 15, muted, 3)
+		if hasArt(route) then indent, height = 0, max(72, height) end
+		paragraph((route.free and "免费解锁  /  " or "从" .. links .. "接入  /  ") .. (route.done[i] and "已标记" or connected(route, i) and "前置已连通" or "前置未标记"), 15, muted, 3)
 		if n.gate then paragraph("解锁条件    " .. n.gate, 16, gold, 7) end
 		if n.option then
 			paragraph("建议选第 " .. n.option .. " 项    " .. n.choice, 17, gold)
@@ -492,19 +535,19 @@ local function describe(route, page, width)
 		section("节点效果", n.effect)
 		section("阶段 " .. stageIndex .. "    " .. first .. "-" .. stage.last .. " 点    " .. stage.title, stage.why)
 		section("点数来源", route.earn)
-		paragraph("按游戏内任务进度确认解锁。遇到未解锁节点，可先选其他连通支路。编号是建议顺序，选项以效果为准。", 14, muted)
+		paragraph(route.free and "五个地点互相独立，不消耗异界核心点数。" or route.slot and "带编号的是推荐路线，暗色小图标为备选。槽位本身不花点，其他孕囊不能借用本槽点数。裂隙石槽只孕育，不加点。" or "按游戏内任务进度确认解锁。遇到未解锁节点，可先选其他连通支路。编号是建议顺序，选项以效果为准。", 14, muted)
 	else
 		paragraph(route.name .. "    " .. route.goal, 19, gold)
 		section("去哪里拿点数", route.earn)
 		for _, item in ipairs(route.tips) do section(item[1], item[2]) end
-		paragraph("用相同图阶和投入各跑一批。点击收益试算，按实际售出的数量比较单位时间净收益。", 15, muted)
+		paragraph(route.slot and "每次换路线先用相同数量和等级的赠礼做对照。" or "用相同图阶和投入各跑一批。点击收益试算，按实际售出的数量比较单位时间净收益。", 15, muted)
 	end
 	return { lines = lines, height = height }
 end
 
 function guide:DrawText(x, y, w, h)
 	local route = self.route
-	local key = table.concat({ route.nodes[1].id, route.step, self.page, route.count, w, art.nodes and 1 or 0 }, "-")
+	local key = table.concat({ route.nodes[1].id, route.step, self.page, route.count, w, hasArt(route) and 1 or 0 }, "-")
 	if key ~= self.textKey then
 		self.text = describe(route, self.page, w - 12)
 		self.textKey = key
@@ -526,7 +569,7 @@ function guide:DrawText(x, y, w, h)
 	end
 	self.scroll = min(limit, max(0, self.scroll))
 	SetViewport(x, y, w, h)
-	if self.page == 1 and art.nodes and self.scroll < 66 then
+	if self.page == 1 and hasArt(route) and self.scroll < 66 then
 		art:Draw(route.nodes[route.step].id, 33, 33 - self.scroll, 33, 3, gold)
 	end
 	for _, line in ipairs(self.text.lines) do
@@ -580,23 +623,29 @@ function guide:Draw(view, events)
 		end
 	end
 	label(x, y + 2, 19, "异界玩法   1.0", gold)
-	local help = wide and "构筑共用   /   手动记录   /   不占角色点数" or "构筑共用"
+	local help = route.slot and wide and "起源之树   /   各槽单独计点   /   裂隙石槽无天赋" or wide and "构筑共用   /   手动记录   /   不占角色点数" or "构筑共用"
 	if w >= 505 then label(x + 139, y + 5, 14, help, muted) end
 	if button(x + w - 292, y, 90, 25, "查找节点") then self:Search() end
 	if button(x + w - 197, y, 106, 25, "标到第 " .. route.step .. " 点", false, 14) then self:Batch(false) end
 	if button(x + w - 86, y, 86, 25, "清空本树", false, 14) then self:Batch(true) end
 
-	local tab = (w + 5) / #routes
+	local twoRows = w < 1130
 	for i, entry in ipairs(routes) do
-		local tx = x + floor((i - 1) * tab)
+		local row2 = twoRows and i > 7
+		local tab = (w + 5) / (twoRows and (row2 and #routes - 7 or 7) or #routes)
+		local tx = x + floor((i - (row2 and 8 or 1)) * tab)
 		local width = floor(tab) - 5
+		local ty, th = y + (row2 and 57 or 32), twoRows and 22 or 47
 		local current = route == entry
-		local hover = inside(tx, y + 32, width, 47)
-		rect(tx, y + 32, width, 47, hover and blue or current and darkGold or panel)
-		label(tx + width / 2, y + 35, wide and 17 or 14, entry.name, current and gold or white, true)
-		label(tx + width / 2, y + 57, 14, entry.count .. " / " .. #entry.nodes, entry.count > 0 and mint or muted, true)
-		rect(tx, y + 77, width, 2, current and gold or border)
-		if entry.count > 0 then rect(tx, y + 77, width * entry.count / #entry.nodes, 2, mint) end
+		local hover = inside(tx, ty, width, th)
+		rect(tx, ty, width, th, hover and blue or current and darkGold or panel)
+		local nameSize = twoRows and 13 or 16
+		label(tx + width / 2, ty + 3, nameSize, entry.name, current and gold or white, true)
+		if not twoRows then
+			label(tx + width / 2, ty + 25, 14, entry.count .. " / " .. #entry.nodes, entry.count > 0 and mint or muted, true)
+		end
+		rect(tx, ty + th - 2, width, 2, current and gold or border)
+		if entry.count > 0 then rect(tx, ty + th - 2, width * entry.count / #entry.nodes, 2, mint) end
 		if hover and self.click then
 			self:Select(entry, entry.step)
 			route = entry
@@ -615,7 +664,7 @@ function guide:Draw(view, events)
 
 	rect(x, top, leftW, bottom - top, panel)
 	local mapWidth, mapHeight = leftW - 10, bottom - top - 104
-	if not self.map or self.map.route ~= route or self.map.w ~= mapWidth or self.map.h ~= mapHeight then
+	if not self.map or self.map.route ~= route or self.map.context ~= route.context or self.map.w ~= mapWidth or self.map.h ~= mapHeight then
 		self.map = layout(route, mapWidth, mapHeight)
 	end
 	local map = self.map
@@ -639,9 +688,9 @@ function guide:Draw(view, events)
 		if button(zx + 32, top + 6, 28, 26, "+", false, 18) then map.scale = min(map.limit, map.scale * 1.25) end
 	end
 	if button(x + 14 + 2 * toolW + zoomW, top + 6, toolW, 26, "找未点", false, font) then self:FindNext(1) end
-	local source = art.nodes and (compact and "网页" or "PoE2DB") or art.pending and (art.pending .. "/3") or (compact and "原图" or "下载原图")
+	local source = hasArt(route) and (compact and "网页" or "PoE2DB") or art.pending or (compact and "原图" or "下载原图")
 	if button(x + 18 + 3 * toolW + zoomW, top + 6, toolW, 26, source, false, font) then
-		if art.nodes then
+		if hasArt(route) then
 			OpenURL(art:StageURL(route, stage.last))
 		else
 			art:Download()

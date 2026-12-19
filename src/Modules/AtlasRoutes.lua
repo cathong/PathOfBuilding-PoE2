@@ -7,7 +7,7 @@ local function node(id, x, y, links, name, english, effect, gate, option, choice
 		effect = effect, gate = gate, option = option, choice = choice }
 end
 
-return {
+local routes = {
 	{
 		name = "异界核心",
 		goal = "先稳住引路石，再扩展城市与地貌",
@@ -424,3 +424,8 @@ return {
 		},
 	},
 }
+
+for _, entry in ipairs(require("Modules.AtlasExtras")(node)) do
+	table.insert(routes, entry)
+end
+return routes
